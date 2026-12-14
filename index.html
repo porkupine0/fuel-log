@@ -416,6 +416,7 @@ const S = {
   caption: '', sheet: null, undo: null, viewStale: false, storeOK: true, keyStatus: '',
   statMode: 'week', statDate: todayKey(), q: '', histShown: 60, confirmDrop: null, calOffer: null,
   sbImported: [], sbQ: [], // Supper Board: ids already logged (last 500), and payloads waiting for review
+  inboxOn: false, // signed in to the Supper Board inbox on this phone (loads Firebase at start); never in backups
 };
 let lastSave = Promise.resolve(true), toastT = null, lastFocus = null, readCtl = null, ticker = null, qBusy = false, qAgain = false, qRetryT = null;
 
@@ -457,6 +458,7 @@ async function loadAll(){
   S.meta = kv.meta && typeof kv.meta === 'object' ? kv.meta : {};
   S.apiKey = typeof kv.secret === 'string' ? kv.secret : '';
   S.sbImported = Array.isArray(kv.sbImported) ? kv.sbImported.filter(x => typeof x === 'string').slice(-500) : [];
+  S.inboxOn = kv.inboxOn === true;
   S.queue = (await idbAll('queue')).map(([, v]) => v).filter(Boolean).sort((a, b) => a.t - b.t);
 }
 function mergeSettings(s){
@@ -1239,6 +1241,7 @@ function settingsView(){
     ${st.caffeine ? `<div class="tgrid3">${nfield('c-max', 'Daily limit', st.caffeineMax, 'mg')}<label class="fld" for="c-bed"><span>Bedtime</span><input id="c-bed" data-set="c-bed" type="time" value="${esc(st.bedtime)}"></label>${nfield('c-hours', 'Stop before bed', st.cutoffHours, 'hr')}</div>
       <p class="note">Your cutoff is ${cutoffText()}. Caffeine stays in your system for hours, so 6 to 8 hours before bed is a common guide. 400 mg a day is the usual upper limit for healthy adults.</p><button type="button" class="btn" data-act="saveCaffeine" id="saveCaffeine">Save</button>` : ''}
   </section>
+  ${inboxPanel()}
   ${remindPanel()}
   <section class="card"><h2>One-tap meals</h2>
     ${S.saved.length ? `<div class="slist">${S.saved.map(m => `<div class="srow"><span class="grow"><b>${esc(m.title)}</b> <span class="muted num">${fmt(sumItems(m.items).kcal)} cal</span></span><button type="button" class="ghost sm danger" data-act="dropSaved" data-id="${esc(m.id)}" id="ds-${esc(m.id)}">${S.confirmDrop === m.id ? 'Tap to remove' : 'Remove'}</button></div>`).join('')}</div>`
@@ -1252,7 +1255,8 @@ function settingsView(){
   ${backupPanel()}
   <section class="card"><h2>About your photos and data</h2>
     <p>Photos are shrunk on your phone and sent to Claude to be read. As soon as the numbers come back, the photo is deleted. A photo taken with no connection waits on this phone until it's read, then it's deleted. Photos never go into your Photos library.</p>
-    <p>Your log is saved on this phone and works offline. Nothing is stored anywhere else, so save a backup now and then.</p>
+    <p>Your log is saved on this phone and works offline. It isn't stored anywhere else, so save a backup now and then.</p>
+    <p>If you sign in to the Supper Board inbox, meals you send from Supper Board pass through the family's Supper Board database (Google Firebase) and are deleted from it once you log or discard them here. Your log itself still stays on this phone.</p>
     <p>Reads go to Claude through your own API key, so Anthropic bills your account a few cents per photo.</p>
   </section>`;
 }
@@ -1928,7 +1932,8 @@ function sbDescribeText(p, n){
 }
 // Feed payloads (parsed objects or JSON strings) into the review queue. source: 'paste' or 'inbox'.
 // Returns { queued, dups, bad, update, names }. Opens the review sheet when nothing else is open; otherwise a banner on Today waits.
-function queueSupperBoard(payloads, source){
+// opts.open === false: never open the sheet, only the banner (the inbox uses it for meals you already put off).
+function queueSupperBoard(payloads, source, opts){
   const out = { queued: 0, dups: 0, bad: 0, update: 0, dupNames: [] };
   for (let raw of payloads || []){
     if (typeof raw === 'string'){ try { raw = JSON.parse(raw); } catch (e){ out.bad++; continue; } }
@@ -1937,7 +1942,7 @@ function queueSupperBoard(payloads, source){
     if (sbSeen(r.p.id) || S.sbQ.some(q => q.p.id === r.p.id) || (S.sheet && S.sheet.p && S.sheet.p.id === r.p.id)){ out.dups++; out.dupNames.push(r.p.name); onSupperBoardDuplicate(r.p.id, source); continue; }
     S.sbQ.push({ p: r.p, source }); out.queued++;
   }
-  if (out.queued){ if (!S.sheet || S.sheet.kind === 'sbPaste') sbReview(); else render(); }
+  if (out.queued){ if ((!opts || opts.open !== false) && (!S.sheet || S.sheet.kind === 'sbPaste')) sbReview(); else render(); }
   return out;
 }
 function sbMessage(r){
@@ -2031,7 +2036,7 @@ function sbAdd(){
   S.sbQ.shift();
   addEntry(date, e, true);
   sbSaved(p.id, R.source);
-  toast(`Added ${name}${date !== S.date ? ` to ${dayWord(date)}` : ''}`, () => { removeEntry(e.id); sbUnmark(p.id); });
+  toast(`Added ${name}${date !== S.date ? ` to ${dayWord(date)}` : ''}`, () => { removeEntry(e.id); sbUnmark(p.id); ibUndo(p.id); });
   sbNext();
 }
 function sbEstimate(){
@@ -2046,18 +2051,200 @@ function sbManual(){
   S.sbQ.shift();
   openSheet({ kind: 'describe', mode: 'manual', text: '', error: '', meal: R.meal, manual: { name: (R.name || '').trim().slice(0, 80) || p.name }, sb: { p, source: R.source, date: sbDate(p), servings: n } });
 }
-// the entry is in the day; remember the id now, and tell the hook once the day is stored
+// the entry is in the day (so it already counts as a duplicate). Once the day is stored, and if it wasn't undone meanwhile,
+// remember the id and tell the hook. A failed save marks nothing, so the meal can come back after a restart.
 function sbSaved(id, source){
-  sbMark(id);
-  lastSave.then(ok => { if (ok) onSupperBoardSaved(id, source); });
+  lastSave.then(ok => { if (ok && [...S.days.values()].some(d => d.entries.some(e => e.sbId === id))){ sbMark(id); onSupperBoardSaved(id, source); } });
 }
-// ---- hooks for the Firebase inbox stage (no Firebase yet) ----
-// stage 3: when source === 'inbox', delete fuelInbox/{uid}/items/{id} here (the entry is stored and the id is in sbImported)
-function onSupperBoardSaved(id, source){}
-// stage 3: "Discard" on an inbox item deletes it
-function onSupperBoardDiscarded(id, source){}
-// stage 3: an inbox item whose id was already imported is deleted without asking
-function onSupperBoardDuplicate(id, source){}
+// ---- Supper Board inbox (optional, off until you sign in) ----
+// Supper Board writes each Send to fuelInbox/{uid}/items/{id} (docs/fuel-log-handoff.md, "Firestore inbox"). Signed in with the
+// same family account, Fuel Log reads it on open and when it comes back to the foreground, and feeds it to queueSupperBoard.
+// An inbox doc is deleted only once its entry is stored on this phone, when it's discarded, or when it was already logged.
+// The Firebase SDK loads only for someone who has signed in on this phone (kv 'inboxOn') or taps Sign in. Its sign-in tokens
+// live in Firebase's own storage on this phone: never in backups, never copied to another phone.
+const FB_CONFIG = {
+  apiKey: 'AIzaSyBekcQ5ab02jgmVHZfLY-y8-LUFOeB1FuE',
+  authDomain: 'meal-planning-a2cb7.firebaseapp.com',
+  projectId: 'meal-planning-a2cb7',
+  storageBucket: 'meal-planning-a2cb7.firebasestorage.app',
+  messagingSenderId: '471520348399',
+  appId: '1:471520348399:web:7c0ed97a44b1d5fb08b31a',
+};
+const FB_SDK = 'https://www.gstatic.com/firebasejs/11.0.2/';
+// state: off (nothing loaded) | loading | signedout | on | offline | error
+const IB = { state: 'off', user: null, err: '', busy: false, email: '', pass: '', checked: 0 };
+let fb = null, fbP = null, ibReading = false;
+const ibDocs = new Map(), ibRaw = new Map(), ibGone = new Map(); // payload id → inbox doc id / the doc as read / a delete in flight
+const ibShown = new Set(), ibWarned = new Set(); // this session: inbox ids already put in front of you, and unreadable ones already mentioned
+function ibLoad(){
+  if (fbP) return fbP;
+  IB.state = 'loading'; IB.err = ''; render();
+  fbP = Promise.all(['firebase-app.js', 'firebase-firestore.js', 'firebase-auth.js'].map(f => import(FB_SDK + f))).then(([ap, fs, au]) => {
+    const app = ap.initializeApp(FB_CONFIG), auth = au.getAuth(app);
+    fb = { fs, au, auth, db: fs.getFirestore(app) }; // memory cache only: inbox reads always ask the server
+    au.getRedirectResult(auth).catch(e => { const m = ibMessage(e); if (m){ IB.err = m; render(); } });
+    au.onAuthStateChanged(auth, ibAuth);
+    return fb;
+  }).catch(e => {
+    fbP = null; IB.state = navigator.onLine === false ? 'offline' : 'error'; render();
+    throw e;
+  });
+  return fbP;
+}
+const ibSetOn = on => { if (S.inboxOn !== on){ S.inboxOn = on; saveKV('inboxOn', on); } };
+function ibAuth(u){
+  IB.user = u || null; IB.busy = false;
+  if (u){ IB.state = 'on'; IB.err = ''; IB.pass = ''; ibSetOn(true); ibRead(); }
+  else { IB.state = 'signedout'; IB.pass = ''; ibSetOn(false); ibDocs.clear(); ibShown.clear(); }
+  render();
+}
+// on open, back in the foreground, back online: quietly, and only for someone who signed in on this phone
+function ibWake(){
+  if (!S.inboxOn) return;
+  if (navigator.onLine === false){ if (!fb){ IB.state = 'offline'; } return; }
+  if (!fb){ ibLoad().catch(() => {}); return; } // signing back in reads the inbox
+  if (IB.user) ibRead();
+}
+function ibMessage(e){
+  const c = (e && e.code) || '';
+  if (/popup-closed|cancelled-popup|redirect-cancelled/.test(c)) return '';
+  if (/wrong-password|invalid-credential|user-not-found|invalid-login/.test(c)) return "That email and password don't match. Use the account you sign in to Supper Board with.";
+  if (/invalid-email/.test(c)) return "That email address doesn't look right.";
+  if (/too-many-requests/.test(c)) return 'Too many tries. Wait a few minutes, then try again.';
+  if (/unauthorized-domain/.test(c)) return "Sign-in isn't set up for this web address yet. Ask whoever set up Supper Board.";
+  if (/operation-not-allowed/.test(c)) return "That way of signing in isn't turned on. Try the other one.";
+  if (/network/.test(c)) return 'No connection. Try again when you have signal.';
+  if (/popup-blocked|operation-not-supported|web-storage/.test(c)) return "Google sign-in didn't open here. Use your email and password instead.";
+  return "Couldn't sign in. Try again.";
+}
+async function ibRead(manual){
+  if (!fb || !IB.user || ibReading) return;
+  if (navigator.onLine === false){ if (manual) toast("You're offline. Fuel Log checks again when you're back online."); return; }
+  if (S.sheet && S.sheet.kind === 'reading') return; // a meal is being read with Claude: look next time
+  ibReading = true;
+  const uid = IB.user.uid, { fs, db } = fb;
+  try {
+    const snap = await fs.getDocs(fs.collection(db, 'fuelInbox', uid, 'items'));
+    if (!IB.user || IB.user.uid !== uid) return;
+    IB.checked = Date.now();
+    const S2 = S.sheet, busy = new Set([...S.sbQ.map(q => q.p.id), S2 && S2.p && S2.p.id, S2 && S2.sb && S2.sb.p && S2.sb.p.id]);
+    const fresh = [], later = [], bad = [];
+    ibDocs.clear();
+    for (const d of snap.docs){
+      const raw = d.data() || {}, id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : d.id;
+      ibDocs.set(id, d.id); ibRaw.set(id, raw);
+      if (busy.has(id)) continue; // already waiting or on screen
+      if (sbValidate(raw).error){ if (!ibWarned.has(id)){ ibWarned.add(id); bad.push(raw); } continue; } // left in the inbox: a newer Fuel Log may read it
+      (ibShown.has(id) ? later : fresh).push(raw);
+    }
+    // new ones go first and open the review sheet; ones you put off ("Not now") wait quietly on Today
+    const b = queueSupperBoard(later, 'inbox', { open: false }), a = queueSupperBoard(fresh, 'inbox', { open: false });
+    if (a.queued && !(S.sheet && S.sheet.kind === 'sb')){ // with a review open, its meal must stay first in the queue
+      const isNew = q => q.source === 'inbox' && fresh.some(x => x.id.trim() === q.p.id);
+      S.sbQ.sort((x, y) => isNew(y) - isNew(x));
+      if (!S.sheet || S.sheet.kind === 'sbPaste') sbReview();
+    }
+    for (const x of [...fresh, ...later]) ibShown.add(x.id.trim());
+    if (bad.length){ const r = queueSupperBoard(bad, 'inbox'); toast(r.update ? 'A meal from Supper Board needs a newer Fuel Log. Update Fuel Log to read it.' : "A meal from Supper Board couldn't be read. Send it again from Supper Board."); }
+    else if (manual && !a.queued && !b.queued) toast('Nothing new from Supper Board.');
+  } catch (e){
+    if (e && e.code === 'permission-denied'){
+      const u = IB.user;
+      IB.err = u && u.emailVerified === false ? `Confirm your email first: open the link Supper Board sent to ${u.email}, then sign in again.`
+        : `${(u && u.email) || 'This account'} isn't on Supper Board's family list. Sign in with the account you use in Supper Board.`;
+      await fb.au.signOut(fb.auth).catch(() => {});
+    } else if (manual) toast("Couldn't reach the inbox. Try again in a moment.");
+    // otherwise (offline, slow signal): quietly try again next time Fuel Log opens
+  } finally { ibReading = false; if (S.tab === 'settings') render(); }
+}
+// is it safely in this phone's storage? Read back from IndexedDB, not from memory.
+async function sbLanded(id){
+  try { return (await idbAll('days')).some(([, d]) => d && Array.isArray(d.entries) && d.entries.some(e => e.sbId === id)); } catch (e){ return false; }
+}
+// logged before: stored, or stored once and since deleted from the log (its id is in the saved list, and no unsaved copy is waiting in memory)
+async function sbLogged(id){
+  if (await sbLanded(id)) return true;
+  try {
+    const d = await idb(), ids = await new Promise((res, rej) => { const r = d.transaction('kv').objectStore('kv').get('sbImported'); r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error); });
+    return Array.isArray(ids) && ids.includes(id) && ![...S.days.values()].some(x => x.entries.some(e => e.sbId === id));
+  } catch (e){ return false; }
+}
+const ibOwns = (id, source) => !!(fb && IB.user) && (source === 'inbox' || ibDocs.has(id));
+function ibDelete(id){
+  if (!fb || !IB.user) return;
+  const ref = fb.fs.doc(fb.db, 'fuelInbox', IB.user.uid, 'items', ibDocs.get(id) || id);
+  ibDocs.delete(id);
+  // offline, the delete waits in memory; if the app closes first, the doc comes back as "already logged" and is deleted then
+  ibGone.set(id, { ref, raw: ibRaw.get(id), p: fb.fs.deleteDoc(ref).then(() => true, () => false) });
+}
+// Undo on a meal from the inbox: put its doc back, and offer it again on Today
+function ibUndo(id){
+  const g = ibGone.get(id); if (!g || !g.raw || !fb) return;
+  ibGone.delete(id);
+  g.p.then(() => fb.fs.setDoc(g.ref, g.raw)).then(() => { ibDocs.set(id, g.ref.id); }, () => {});
+  queueSupperBoard([g.raw], 'inbox', { open: false });
+}
+// saved: delete only after the entry is read back from this phone's storage (a failed save keeps the doc for next time)
+function onSupperBoardSaved(id, source){
+  if (!ibOwns(id, source)) return;
+  sbLanded(id).then(ok => { if (ok && S.sbImported.includes(id)) ibDelete(id); }); // not if Undo came first
+}
+function onSupperBoardDiscarded(id, source){ if (ibOwns(id, source)) ibDelete(id); }
+// already logged: the inbox copy goes (only once the earlier entry is really stored)
+function onSupperBoardDuplicate(id, source){
+  if (!ibOwns(id, source)) return;
+  sbLogged(id).then(ok => { if (ok) ibDelete(id); });
+}
+async function ibGoogle(){
+  if (!fb || IB.busy) return;
+  const { au, auth } = fb, prov = new au.GoogleAuthProvider();
+  IB.busy = true; IB.err = ''; render();
+  try { await au.signInWithPopup(auth, prov); }
+  catch (e){
+    if (/popup-blocked|operation-not-supported/.test((e && e.code) || '')) return ibRedirect();
+    IB.busy = false; IB.err = ibMessage(e); render();
+  }
+}
+// full-page Google sign-in: Fuel Log reloads afterwards, so remember to load Firebase on the way back
+async function ibRedirect(){
+  if (!fb) return;
+  IB.busy = true; IB.err = ''; render();
+  try { S.inboxOn = true; await idbPut('kv', 'inboxOn', true); await fb.au.signInWithRedirect(fb.auth, new fb.au.GoogleAuthProvider()); }
+  catch (e){ IB.busy = false; IB.err = ibMessage(e); ibSetOn(!!IB.user); render(); }
+}
+async function ibEmail(){
+  if (!fb || IB.busy) return;
+  const email = (IB.email || '').trim(), pass = IB.pass || '';
+  if (!email || !pass){ IB.err = 'Enter your email and password.'; render(); return; }
+  if (document.activeElement) document.activeElement.blur();
+  IB.busy = true; IB.err = ''; render();
+  try { await fb.au.signInWithEmailAndPassword(fb.auth, email, pass); }
+  catch (e){ IB.busy = false; IB.err = ibMessage(e); render(); }
+}
+function inboxPanel(){
+  const u = IB.user, st = IB.state, dis = IB.busy ? ' disabled' : '';
+  const intro = `<p>Meals you send from Supper Board can come straight to Fuel Log, no copy and paste. Sign in with the account you use in Supper Board.</p>`;
+  let body;
+  if (st === 'on' && u) body = `<p>Signed in as <b>${esc(u.email || u.displayName || 'your account')}</b>. Fuel Log checks for meals from Supper Board each time you open it.</p>
+    ${IB.checked ? `<p class="note">Last checked ${esc(timeLabel(IB.checked))}.</p>` : ''}
+    <div class="row2"><button type="button" class="btn sm" data-act="ibCheck" id="ibCheck">Check now</button><button type="button" class="btn sm" data-act="ibSignOut" id="ibSignOut">Sign out</button></div>
+    <p class="note">Signed in on this phone only. Backups and copies don't include it.</p>`;
+  else if (st === 'loading') body = `<p class="note">Connecting…</p>`;
+  else if (st === 'offline') body = `${intro}<p class="note">You're offline. Fuel Log connects when you're back online.</p>`;
+  else if (st === 'error') body = `${intro}<p class="err">The sign-in couldn't load. Check your connection and try again.</p><button type="button" class="btn" data-act="ibStart" id="ibStart">Try again</button>`;
+  else if (st === 'signedout') body = `${intro}
+    ${IB.err ? `<p class="err" id="ibErr">${esc(IB.err)}</p>` : ''}
+    <button type="button" class="primary" data-act="ibGoogle" id="ibGoogle"${dis}>Sign in with Google</button>
+    ${standalone() ? `<button type="button" class="linkish" data-act="ibRedirect" id="ibRedirect"${dis}>Google didn't come back? Sign in on a full page</button>` : ''}
+    <h3>Or with email and password</h3>
+    <label class="fld" for="ib-email"><span>Email</span><input id="ib-email" data-ib="email" type="email" autocomplete="username" autocapitalize="off" spellcheck="false" value="${esc(IB.email)}"></label>
+    <label class="fld" for="ib-pass"><span>Password</span><input id="ib-pass" data-ib="pass" type="password" autocomplete="current-password" value="${esc(IB.pass)}"></label>
+    <button type="button" class="btn" data-act="ibEmail" id="ibEmail"${dis}>${IB.busy ? 'Signing in…' : 'Sign in'}</button>
+    <p class="note">${standalone() ? 'In the Home Screen app, Google sign-in sometimes doesn’t come back. Email and password always works, if your Supper Board account has a password.' : 'Sign in here in the app you log with: the Home Screen app and Safari keep separate sign-ins.'}</p>`;
+  else body = `${intro}${IB.err ? `<p class="err" id="ibErr">${esc(IB.err)}</p>` : ''}<button type="button" class="btn" data-act="ibStart" id="ibStart">Sign in</button>
+    <p class="note">Optional. Paste from Supper Board works without it.</p>`;
+  return `<section class="card" id="inboxCard"><h2>Supper Board inbox</h2>${body}</section>`;
+}
 
 // ===================================================================
 // events
@@ -2296,6 +2483,12 @@ document.addEventListener('click', ev => {
     case 'sbEstimate': sbEstimate(); break;
     case 'sbManual': sbManual(); break;
     case 'sbLater': S.sbQ.shift(); sbNext(); break;
+    case 'ibStart': ibLoad().catch(() => {}); break;
+    case 'ibGoogle': ibGoogle(); break;
+    case 'ibRedirect': ibRedirect(); break;
+    case 'ibEmail': ibEmail(); break;
+    case 'ibCheck': ibRead(true); break;
+    case 'ibSignOut': if (fb) fb.au.signOut(fb.auth).then(() => toast('Signed out of the Supper Board inbox'), () => toast("Couldn't sign out. Try again.")); break;
     case 'sbDiscard': { const it = S.sbQ.shift(); if (it) onSupperBoardDiscarded(it.p.id, it.source); sbNext(); toast('Discarded'); break; }
     case 'pasteRestore': { const t = ($('#pasteBox') || {}).value || S.pasteText; if (restoreText(t)){ S.pasteOpen = false; S.pasteText = ''; render(); } break; }
     case 'undo': { const u = S.undo; S.undo = null; $('#toast').hidden = true; clearTimeout(toastT); if (u) u(); break; }
@@ -2306,6 +2499,7 @@ document.addEventListener('input', ev => {
   if (t.dataset.cap){ S.caption = t.value; return; }
   if (t.dataset.q){ S.q = t.value; const r = $('#results'); if (r) r.innerHTML = searchResults(S.q); return; }
   if (t.dataset.paste){ S.pasteText = t.value; return; }
+  if (t.dataset.ib){ IB[t.dataset.ib] = t.value; return; }
   if (t.dataset.inc){ S.incKey = t.checked; return; }
   if (t.dataset.help){ const h = S.settings.helper, k = t.dataset.help; h[k] = t.tagName === 'SELECT' ? t.value : t.value.replace(/[^0-9.]/g, ''); S.helperOpen = true; const o = $('#helperOut'); if (o) o.innerHTML = helperOut(helperCalc(h)); saveKV('settings', S.settings); return; }
   if (t.dataset.rem){ const r = S.settings.remind, k = t.dataset.rem; if (['breakfast', 'lunch', 'dinner'].includes(k)) r.meals[k] = t.value; else r[k] = t.value; saveKV('settings', S.settings); return; }
@@ -2352,15 +2546,16 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Escape' && S.sheet){ if (S.sheet.kind === 'reading'){ if (readCtl) readCtl.abort(); } else closeSheet(); return; }
   if (ev.key === 'Enter' && t.id === 'ed-fix'){ ev.preventDefault(); $('#fixIt') && $('#fixIt').click(); }
   if (ev.key === 'Enter' && t.id === 'caption'){ ev.preventDefault(); t.blur(); }
+  if (ev.key === 'Enter' && (t.id === 'ib-pass' || t.id === 'ib-email')){ ev.preventDefault(); if (t.id === 'ib-email') $('#ib-pass') && $('#ib-pass').focus(); else ibEmail(); }
 });
 document.addEventListener('focusout', () => { setTimeout(() => { const a = document.activeElement; if (S.viewStale && !(a && $('#view').contains(a) && a.matches('input:not([type=checkbox]), textarea, select'))) render(); }, 400); });
 document.addEventListener('toggle', ev => { if (ev.target.id === 'helper') S.helperOpen = ev.target.open; }, true);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden'){ S.wasToday = S.date === todayKey(); return; }
   if (S.wasToday && S.date !== todayKey()){ S.date = todayKey(); }
-  render(); processQueue();
+  render(); processQueue(); ibWake();
 });
-window.addEventListener('online', () => { S.queue.forEach(q => { if (q.error && q.error.kind === 'offline') q.error = null; }); render(); processQueue(); });
+window.addEventListener('online', () => { S.queue.forEach(q => { if (q.error && q.error.kind === 'offline') q.error = null; }); render(); processQueue(); ibWake(); });
 window.addEventListener('offline', () => render());
 
 // ===================================================================
@@ -2374,6 +2569,7 @@ window.addEventListener('offline', () => render());
   try { if (!S.meta.persistAsked && navigator.storage && navigator.storage.persist){ S.meta.persistAsked = true; saveMeta(); navigator.storage.persist(); } } catch (e){}
   if ('serviceWorker' in navigator && window.isSecureContext && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
   setTimeout(processQueue, 800);
+  if (S.storeOK) ibWake();
 })();
 })();
 </script>
