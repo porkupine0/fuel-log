@@ -415,8 +415,9 @@ const S = {
   days: new Map(), settings: clone(DEFAULT_SETTINGS), saved: [], foods: {}, meta: {}, queue: [], apiKey: '',
   caption: '', sheet: null, undo: null, viewStale: false, storeOK: true, keyStatus: '',
   statMode: 'week', statDate: todayKey(), q: '', histShown: 60, confirmDrop: null, calOffer: null,
+  sbImported: [], sbQ: [], // Supper Board: ids already logged (last 500), and payloads waiting for review
 };
-let toastT = null, lastFocus = null, readCtl = null, ticker = null, qBusy = false, qAgain = false, qRetryT = null;
+let lastSave = Promise.resolve(true), toastT = null, lastFocus = null, readCtl = null, ticker = null, qBusy = false, qAgain = false, qRetryT = null;
 
 // ===================================================================
 // storage: everything lives in IndexedDB on this phone
@@ -436,10 +437,13 @@ async function idbAll(store){
   return new Promise((res, rej) => { const out = [], r = d.transaction(store).objectStore(store).openCursor(); r.onsuccess = () => { const c = r.result; if (c){ out.push([c.key, c.value]); c.continue(); } else res(out); }; r.onerror = () => rej(r.error); });
 }
 const failSave = () => { if (S.storeOK){ S.storeOK = false; toast("Couldn't save on this phone. Check that the browser isn't in private mode."); } };
+// returns a promise that says whether it was stored; lastSave holds the newest one (the Supper Board hook waits on it)
 function saveDay(date){
   const d = S.days.get(date);
-  if (!d || (!d.entries.length && d.train == null)){ S.days.delete(date); idbDel('days', date).catch(failSave); return; }
-  idbPut('days', date, { date, entries: d.entries, train: d.train }).catch(failSave);
+  let p;
+  if (!d || (!d.entries.length && d.train == null)){ S.days.delete(date); p = idbDel('days', date); }
+  else p = idbPut('days', date, { date, entries: d.entries, train: d.train });
+  return lastSave = p.then(() => true, () => { failSave(); return false; });
 }
 const saveKV = (k, v) => idbPut('kv', k, v).catch(failSave);
 const saveSettings = () => { S.meta.settingsSaved = true; saveKV('settings', S.settings); saveKV('meta', S.meta); };
@@ -452,6 +456,7 @@ async function loadAll(){
   S.foods = kv.foods && typeof kv.foods === 'object' ? kv.foods : {};
   S.meta = kv.meta && typeof kv.meta === 'object' ? kv.meta : {};
   S.apiKey = typeof kv.secret === 'string' ? kv.secret : '';
+  S.sbImported = Array.isArray(kv.sbImported) ? kv.sbImported.filter(x => typeof x === 'string').slice(-500) : [];
   S.queue = (await idbAll('queue')).map(([, v]) => v).filter(Boolean).sort((a, b) => a.t - b.t);
 }
 function mergeSettings(s){
@@ -667,7 +672,7 @@ const typeOf = items => items.length && items.every(it => it.kind === 'water') ?
 
 // the reads
 async function readMeal({ blob, text, caption, signal }){
-  const intro = blob ? 'Look at this photo of something the person is about to eat or drink. It may show several items.' : `The person describes what they ate or drank: "${String(text).slice(0, 800)}"`;
+  const intro = blob ? 'Look at this photo of something the person is about to eat or drink. It may show several items.' : `The person describes what they ate or drank: "${String(text).slice(0, 2500)}"`;
   const content = [...(blob ? await imageBlocks([blob]) : []), { type: 'text', text: `${intro}${caption ? `\nTheir caption for it: "${caption.slice(0, 300)}"` : ''}${foodHints()}
 List each separate food or drink as its own item (a dish made of several ingredients, like a sandwich or a salad, is one item). Estimate the amount actually served. If they say how much of it they ate or drank (like half, or all but the crust), give the numbers for just that amount and say so in the portion. Give a short title (at most 40 characters), a one-sentence description, how confident you are, and a short note naming the biggest uncertainty (such as hidden oil, butter, dressing or portion size), or an empty note. If there's no food or drink, return no items and say why in the note.` }];
   return cleanMeal(await ask({ content, schema: MEAL_SCHEMA, effort: 'medium', signal }));
@@ -893,6 +898,7 @@ function todayView(){
 function banners(){
   const out = [];
   if (S.calOffer) out.push(calOfferView());
+  if (S.sbQ.length && !S.sheet) out.push(sbBanner());
   if (isIOS && !standalone() && !S.meta.homeTipDone) out.push(`<div class="banner" id="homeTip"><b>Put Fuel Log on your Home Screen</b><span>Tap Share, then Add to Home Screen. Set it up there: a Home Screen app keeps its own data, separate from Safari, and iPhone won't clear it.${S.days.size ? ' Your log here can come along: Settings → Backup &amp; move → Copy for Home Screen.' : ''}</span><div class="row"><button type="button" class="btn sm" data-act="homeTipDone" id="homeTipDone">Got it</button></div></div>`);
   if (standalone() && !S.days.size && !S.meta.moveDone) out.push(`<div class="banner" id="moveIn"><b>Used Fuel Log in Safari before?</b><span>This Home Screen app keeps its own data, so it starts empty. In Safari, open ${esc(here())}, go to Settings → Backup &amp; move and tap Copy for Home Screen. Then come back and paste it here.</span><div class="row"><button type="button" class="btn sm" data-act="pasteOpen" id="moveInPaste">Paste my log</button><button type="button" class="btn sm" data-act="moveDone" id="moveInSkip">Start fresh</button></div></div>`);
   if (!S.apiKey) out.push(`<div class="banner" id="keyTip"><b>Set up photo reading</b><span>Add your Claude API key once, and every photo, label and description gets read for you. Water, drinks and your own numbers work without it.</span><div class="row"><button type="button" class="btn sm" data-act="goKey" id="goKey">Add my key</button></div></div>`);
@@ -934,6 +940,7 @@ function actionsView(){
       <button type="button" class="wbtn" data-act="waterOther" id="w-other">Other</button>
     </div>
     <label class="linkish" for="lib" id="libBtn" role="button" tabindex="0" data-file="lib">Use a photo you already took</label>
+    <button type="button" class="linkish" data-act="sbPaste" id="sbPaste">Paste from Supper Board</button>
   </section>`;
 }
 function queueBanner(date){
@@ -1005,6 +1012,7 @@ function entryRow(e){
   if (e.reviewed === false) tags.push('<span class="tag tcheck">check</span>');
   else if (e.exact) tags.push('<span class="tag exact">exact</span>');
   else if (e.src === 'photo' || e.src === 'text') tags.push('<span class="tag">estimate</span>');
+  else if (e.src === 'supperboard') tags.push('<span class="tag">Supper Board</span>');
   const extra = [];
   if (x.caffeine) extra.push(`${fmt(x.caffeine)} mg caffeine`);
   if (x.std) extra.push(`${fmt1(x.std)} standard ${x.std === 1 ? 'drink' : 'drinks'}`);
@@ -1364,6 +1372,7 @@ function closeSheet(){
   stopTicker();
   if (S.sheet && S.sheet.photos) S.sheet.photos.forEach(p => URL.revokeObjectURL(p.url));
   if (S.sheet && S.sheet.kind === 'photo') URL.revokeObjectURL(S.sheet.url);
+  if (S.sheet && S.sheet.kind === 'sb' && S.sbQ[0] === S.sheet.item) S.sbQ.shift(); // closing the review sheet = "Not now" for that one
   S.sheet = null; sheetEl.hidden = true; panelEl.innerHTML = '';
   document.body.classList.remove('locked');
   render();
@@ -1375,7 +1384,7 @@ function renderSheet(first){
   let sel = null; try { if (fid && a.setSelectionRange && typeof a.selectionStart === 'number') sel = [a.selectionStart, a.selectionEnd]; } catch (e){}
   const top = panelEl.scrollTop;
   panelEl.innerHTML = R.kind === 'reading' ? readingSheet(R) : R.kind === 'edit' ? editSheet(R) : R.kind === 'label' ? labelSheet(R) : R.kind === 'describe' ? describeSheet(R)
-    : R.kind === 'drinks' ? drinksSheet() : R.kind === 'waterOther' ? waterSheet(R) : R.kind === 'coach' ? coachSheet(R) : R.kind === 'failed' ? failedSheet(R) : R.kind === 'photo' ? photoSheet(R) : '';
+    : R.kind === 'drinks' ? drinksSheet() : R.kind === 'waterOther' ? waterSheet(R) : R.kind === 'coach' ? coachSheet(R) : R.kind === 'failed' ? failedSheet(R) : R.kind === 'photo' ? photoSheet(R) : R.kind === 'sb' ? sbSheet(R) : R.kind === 'sbPaste' ? sbPasteSheet(R) : '';
   if (!first) panelEl.scrollTop = top;
   if (fid){ const el = document.getElementById(fid); if (el){ el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch (e){} } }
   else if (first){ const f = panelEl.querySelector('[data-autofocus]') || panelEl.querySelector('button, input, textarea, label[tabindex]'); if (f) f.focus({ preventScroll: true }); panelEl.scrollTop = 0; }
@@ -1473,7 +1482,9 @@ function saveEdit(){
   if (R.isNew){
     const e = { id: newId(), t: when.getTime(), type, title, desc: d.desc, caption: (d.caption || '').trim(), items, src: d.src, exact: !!d.exact, reviewed: true, confidence: d.confidence, note: d.note };
     if (type === 'meal') e.meal = d.meal;
+    if (R.sb){ e.src = 'supperboard'; e.sbId = R.sb.p.id; e.exact = false; }
     addEntry(date, e, true);
+    if (R.sb) sbSaved(R.sb.p.id, R.sb.source);
     if (R.keep) keepAsSaved(e);
     closeSheet();
     toast(`Added ${title}${learned ? ' and remembered your numbers' : ''}`, () => removeEntry(e.id));
@@ -1521,12 +1532,12 @@ function describeSheet(R){
     const m = R.manual, ex = S.settings.extras;
     const f = (k, l, mode) => `<label class="fld" for="mn-${k}"><span>${l}</span><input id="mn-${k}" data-mf="${k}" ${mode ? `inputmode="${mode}" ` : ''}autocomplete="off" value="${esc(m[k] || '')}"${k === 'name' ? ' maxlength="80" data-autofocus' : ''}></label>`;
     return `${head('Enter the numbers')}
-      <p class="note">Exact numbers, for anything with a nutrition label or a recipe you know.</p>
+      <p class="note">${R.sb ? `You ate ${esc(sbPortion(R.sb.p, R.sb.servings))}. Enter the numbers for what you ate.` : 'Exact numbers, for anything with a nutrition label or a recipe you know.'}</p>
       ${f('name', 'What is it?', '')}
       <div class="tgrid">${f('kcal', 'Calories', 'decimal')}${f('protein', 'Protein (g)', 'decimal')}${f('carbs', 'Carbs (g)', 'decimal')}${f('fat', 'Fat (g)', 'decimal')}${ex ? f('fiber', 'Fiber (g)', 'decimal') + f('sugar', 'Sugar (g)', 'decimal') + f('sodium', 'Sodium (mg)', 'decimal') : ''}${S.settings.caffeine ? f('caffeine', 'Caffeine (mg)', 'decimal') : ''}</div>
       <div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) => `<button type="button" class="chip" data-act="manualMeal" data-v="${k}" aria-pressed="${R.meal === k}" id="mm-${k}">${l}</button>`).join('')}</div>
       ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
-      <button type="button" class="primary" data-act="addManual" id="mn-add">Add to ${esc(dayWord(S.date))}</button>
+      <button type="button" class="primary" data-act="addManual" id="mn-add">Add to ${esc(dayWord(R.sb ? R.sb.date : S.date))}</button>
       ${S.apiKey ? `<button type="button" class="linkish" data-act="aiMode" id="mn-ai">Describe it instead</button>` : `<p class="note">With your Claude API key, you can describe food in words instead.</p>`}`;
   }
   return `${head('Describe it')}
@@ -1651,7 +1662,7 @@ Suggest 4 snacks that fit what's left and suit the time of day. Put foods this p
 // ===================================================================
 // reading a new photo or description (quick snap off, or labels)
 // ===================================================================
-async function readNow({ blob, text, caption, mode, date, t, meal }){
+async function readNow({ blob, text, caption, mode, date, t, meal, sb }){
   date = date || S.date;
   const url = blob ? URL.createObjectURL(blob) : null;
   openSheet({ kind: 'reading', title: mode === 'label' ? 'Reading the label' : blob ? 'Reading your photo' : 'Reading your description', url, text, started: Date.now() });
@@ -1667,12 +1678,14 @@ async function readNow({ blob, text, caption, mode, date, t, meal }){
       const r = await readMeal({ blob, text, caption, signal: readCtl.signal });
       if (url) URL.revokeObjectURL(url);
       stopTicker(); readCtl = null;
-      if (!r.items.length){ openSheet({ kind: 'describe', mode: 'ai', text: text || caption || '', error: r.note || 'No food or drink found. Describe it instead?', meal: mealFor(new Date()), manual: {} }); return; }
-      openNewEdit({ ...r, caption }, blob ? 'photo' : 'text', date, { deleted: !!blob }, { t, meal });
+      if (!r.items.length){ if (sb) return sbBack(sb, r.note || "Couldn't find food in that."); openSheet({ kind: 'describe', mode: 'ai', text: text || caption || '', error: r.note || 'No food or drink found. Describe it instead?', meal: mealFor(new Date()), manual: {} }); return; }
+      if (sb) r.title = sb.p.name;
+      openNewEdit({ ...r, caption }, blob ? 'photo' : 'text', date, { deleted: !!blob, sb }, { t, meal });
     }
   } catch (e){
     stopTicker(); readCtl = null;
     if (url) URL.revokeObjectURL(url);
+    if (sb) return sbBack(sb, e && e.kind === 'cancel' ? '' : errText(e && e.kind ? e : { kind: 'api' }));
     if (e && e.kind === 'cancel'){ closeSheet(); return; }
     if (e && retryable(e)){
       closeSheet();
@@ -1741,7 +1754,7 @@ async function onCoachPhotos(files){
 // ===================================================================
 function backupObject(withKey){
   const days = [...S.days.values()].filter(d => d.entries.length || d.train != null).map(d => ({ date: d.date, entries: d.entries.filter(e => !e.status), train: d.train }));
-  const o = { kind: 'fuel-log-backup', version: 1, exported: new Date().toISOString(), settings: S.settings, settingsSaved: !!S.meta.settingsSaved, saved: S.saved, foods: S.foods, days };
+  const o = { kind: 'fuel-log-backup', version: 1, exported: new Date().toISOString(), settings: S.settings, settingsSaved: !!S.meta.settingsSaved, saved: S.saved, foods: S.foods, sbImported: S.sbImported, days };
   if (withKey && S.apiKey) o.apiKey = S.apiKey;
   return o;
 }
@@ -1776,6 +1789,7 @@ function restoreText(text){
     ne += add.length; saveDay(d.date);
   }
   if (Array.isArray(o.saved)){ const have = new Set(S.saved.map(m => m.id)); const add = o.saved.filter(m => m && m.id && !have.has(m.id)); if (add.length){ S.saved = [...S.saved, ...add].slice(0, 60); saveKV('saved', S.saved); } }
+  if (Array.isArray(o.sbImported)){ const add = o.sbImported.filter(x => typeof x === 'string' && !S.sbImported.includes(x)); if (add.length){ S.sbImported = [...S.sbImported, ...add].slice(-500); saveKV('sbImported', S.sbImported); } }
   if (o.foods && typeof o.foods === 'object'){ let n = 0; for (const [k, f] of Object.entries(o.foods)) if (!S.foods[k] && f && typeof f === 'object'){ S.foods[k] = f; n++; } if (n) saveKV('foods', S.foods); }
   if (o.settings && (o.settingsSaved || o.kind === 'fuel-log-backup') && !S.meta.settingsSaved){ S.settings = mergeSettings(o.settings); saveSettings(); }
   let key = false;
@@ -1861,6 +1875,191 @@ function toast(msg, undo){
 }
 
 // ===================================================================
+// Supper Board: log servings of a meal planned in Supper Board
+// The contract is docs/fuel-log-handoff.md. Payloads arrive by paste (here) and later by a Firebase inbox:
+// anything that finds payloads calls queueSupperBoard(payloads, source); the review sheet does the rest.
+// Hooks for the inbox stage: onSupperBoardSaved(id, source), onSupperBoardDiscarded(id, source), onSupperBoardDuplicate(id, source).
+// ===================================================================
+const SB_MARK = /^[ \t]*SBFL1:(\{.*\})\s*$/gm;
+const sbFind = text => [...String(text == null ? '' : text).matchAll(SB_MARK)].map(m => m[1]);
+function sbFrac(n){
+  const w = Math.floor(n + 1e-9), f = n - w, F = [[0.25, '¼'], [1 / 3, '⅓'], [0.5, '½'], [2 / 3, '⅔'], [0.75, '¾']];
+  const hit = F.find(([v]) => Math.abs(f - v) < 0.02);
+  if (hit) return (w ? String(w) : '') + hit[1];
+  if (Math.abs(f) < 0.02) return String(w);
+  return fmt1(n);
+}
+const sbPortion = (p, n) => { const x = Math.round(n * 100) / 100, s = sbFrac(x); return p.recipeServings ? `${s} of ${sbFrac(p.recipeServings)} servings` : `${s} ${x > 1 ? 'servings' : 'serving'}`; };
+// checks one payload; returns { p } (cleaned, unknown fields dropped) or { error: 'version' | 'bad' }
+function sbValidate(raw){
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'bad' };
+  if (raw.v !== 1) return { error: 'version' };
+  const rng = (v, max) => typeof v === 'number' && isFinite(v) && v >= 0 && v <= max;
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '', name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  if (!id || id.length > 120 || !name) return { error: 'bad' };
+  if (typeof raw.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.date) || keyOf(parseKey(raw.date)) !== raw.date) return { error: 'bad' };
+  if (!MEALS.some(([k]) => k === raw.meal)) return { error: 'bad' };
+  const n = raw.servingsEaten;
+  if (!(typeof n === 'number' && isFinite(n) && n > 0 && n <= 20)) return { error: 'bad' };
+  const p = { v: 1, id, date: raw.date, meal: raw.meal, name, servingsEaten: n,
+    recipeServings: typeof raw.recipeServings === 'number' && isFinite(raw.recipeServings) && raw.recipeServings > 0 && raw.recipeServings <= 1000 ? raw.recipeServings : null,
+    perServing: null, ingredients: [], addOnProtein: 0 };
+  const ps = raw.perServing;
+  if (ps && typeof ps === 'object' && rng(ps.kcal, 5000)){
+    const g = v => (rng(v, 1000) ? v : 0);
+    p.perServing = { kcal: ps.kcal, protein: g(ps.protein), carbs: g(ps.carbs), fat: g(ps.fat) };
+  }
+  if (Array.isArray(raw.ingredients)) p.ingredients = raw.ingredients.filter(x => typeof x === 'string' && x.trim()).slice(0, 60).map(x => x.replace(/\s+/g, ' ').trim().slice(0, 200));
+  if (p.perServing && rng(raw.addOnProtein, 500) && raw.addOnProtein > 0) p.addOnProtein = raw.addOnProtein;
+  return { p };
+}
+const sbDate = p => p.date > todayKey() ? todayKey() : p.date;
+const sbSeen = id => S.sbImported.includes(id) || [...S.days.values()].some(d => d.entries.some(e => e.sbId === id));
+function sbMark(id){ if (!S.sbImported.includes(id)){ S.sbImported = [...S.sbImported, id].slice(-500); saveKV('sbImported', S.sbImported); } }
+function sbUnmark(id){ if (S.sbImported.includes(id)){ S.sbImported = S.sbImported.filter(x => x !== id); saveKV('sbImported', S.sbImported); } }
+// the entry's one item: perServing × servings, kcal to 1, grams to 1; the add-on's protein counts per serving
+function sbItem(p, n, addOn, name){
+  const r1 = v => Math.round(v * 10) / 10, ps = p.perServing;
+  return { name, portion: sbPortion(p, n), kind: 'food', ml: 0, kcal: Math.round(ps.kcal * n), protein: r1((ps.protein + (addOn ? p.addOnProtein : 0)) * n), carbs: r1(ps.carbs * n), fat: r1(ps.fat * n) };
+}
+function sbDescribeText(p, n){
+  const ate = p.recipeServings ? `ate ${sbFrac(n)} of ${sbFrac(p.recipeServings)} servings of the recipe` : `ate ${sbFrac(n)} ${n > 1 ? 'servings' : 'serving'} of the recipe`;
+  return `${p.name}; ${ate}${p.ingredients.length ? `; ingredients: ${p.ingredients.join(', ')}` : ''}`;
+}
+// Feed payloads (parsed objects or JSON strings) into the review queue. source: 'paste' or 'inbox'.
+// Returns { queued, dups, bad, update, names }. Opens the review sheet when nothing else is open; otherwise a banner on Today waits.
+function queueSupperBoard(payloads, source){
+  const out = { queued: 0, dups: 0, bad: 0, update: 0, dupNames: [] };
+  for (let raw of payloads || []){
+    if (typeof raw === 'string'){ try { raw = JSON.parse(raw); } catch (e){ out.bad++; continue; } }
+    const r = sbValidate(raw);
+    if (r.error){ if (r.error === 'version') out.update++; else out.bad++; continue; }
+    if (sbSeen(r.p.id) || S.sbQ.some(q => q.p.id === r.p.id) || (S.sheet && S.sheet.p && S.sheet.p.id === r.p.id)){ out.dups++; out.dupNames.push(r.p.name); onSupperBoardDuplicate(r.p.id, source); continue; }
+    S.sbQ.push({ p: r.p, source }); out.queued++;
+  }
+  if (out.queued){ if (!S.sheet || S.sheet.kind === 'sbPaste') sbReview(); else render(); }
+  return out;
+}
+function sbMessage(r){
+  const m = [];
+  if (r.update) m.push('Update Fuel Log to read this.');
+  if (r.bad) m.push(r.bad === 1 ? "Couldn't read that one. Copy it again from Supper Board." : `Couldn't read ${r.bad} of them. Copy them again from Supper Board.`);
+  if (r.dups) m.push(r.dups === 1 ? 'Already logged.' : `${r.dups} already logged.`);
+  return m.join(' ');
+}
+function sbPasteTap(){
+  const box = () => openSheet({ kind: 'sbPaste', text: '', error: '', hint: true });
+  if (!(navigator.clipboard && navigator.clipboard.readText)) return box();
+  let p; try { p = navigator.clipboard.readText(); } catch (e){ return box(); }
+  p.then(t => {
+    const found = sbFind(t);
+    if (!found.length) return box();
+    const r = queueSupperBoard(found, 'paste');
+    if (!r.queued) toast(sbMessage(r) || 'Nothing to add.');
+    else if (r.dups || r.bad || r.update) toast(sbMessage(r));
+  }, box);
+}
+function sbReadBox(){
+  const R = S.sheet, found = sbFind(($('#sb-text') || {}).value || R.text);
+  if (!found.length){ R.error = "Couldn't find a Supper Board meal in that. In Supper Board, tap Send to Fuel Log, then paste it here."; renderSheet(); return; }
+  const r = queueSupperBoard(found, 'paste');
+  if (!r.queued){ R.error = sbMessage(r) || 'Nothing to add.'; renderSheet(); }
+  else if (r.dups || r.bad || r.update) toast(sbMessage(r));
+}
+function sbPasteSheet(R){
+  return `${head('Paste from Supper Board')}
+    <p class="note">${R.hint ? "Fuel Log couldn't read your clipboard, or nothing from Supper Board was on it. " : ''}In Supper Board, tap Send to Fuel Log, then paste the text here.</p>
+    <label class="fld" for="sb-text"><span>Paste here</span><textarea id="sb-text" data-bind="text" data-autofocus placeholder="Supper Board → Fuel Log: …">${esc(R.text)}</textarea></label>
+    ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
+    <button type="button" class="primary" data-act="sbRead" id="sb-read">Read it</button>`;
+}
+function sbBanner(){
+  const n = S.sbQ.length, first = S.sbQ[0].p;
+  return `<div class="banner" id="sbWaiting"><b>${n === 1 ? 'A meal from Supper Board' : `${n} meals from Supper Board`}</b><span>${esc(first.name)}${n > 1 ? ` and ${n - 1} more` : ''}</span><div class="row"><button type="button" class="primary sm" data-act="sbReview" id="sbReviewBtn">Review</button><button type="button" class="btn sm" data-act="sbClearQ" id="sbClearBtn">Not now</button></div></div>`;
+}
+function sbReview(){
+  const it = S.sbQ[0]; if (!it) return;
+  openSheet({ kind: 'sb', item: it, p: it.p, source: it.source, name: it.p.name, meal: it.p.meal, servings: String(it.p.servingsEaten), addOn: false, error: '' });
+}
+// move on after one is dealt with
+function sbNext(){ if (S.sbQ.length) sbReview(); else closeSheet(); }
+// a read of the estimate failed or was stopped: put it back in the queue and show the review again
+function sbBack(sb, msg){
+  if (!S.sbQ.some(q => q.p.id === sb.p.id)) S.sbQ.unshift(sb.item || { p: sb.p, source: sb.source });
+  sbReview();
+  if (msg && S.sheet){ S.sheet.error = msg; renderSheet(); }
+}
+function sbTotals(R){
+  const n = num(R.servings), p = R.p;
+  if (!p.perServing || !(n > 0 && n <= 20)) return '';
+  const it = sbItem(p, n, R.addOn, R.name);
+  return `<b class="num">${fmt(it.kcal)} cal</b><span class="num">Protein ${fmt1(it.protein)} g · Carbs ${fmt1(it.carbs)} g · Fat ${fmt1(it.fat)} g</span>`;
+}
+function sbRefresh(){
+  const R = S.sheet; if (!R || R.kind !== 'sb') return;
+  const t = $('#sb-tot'); if (t) t.innerHTML = sbTotals(R) || '<span>Servings: a number above 0, up to 20.</span>';
+  const a = $('#sb-add'); if (a) a.disabled = !!R.p.perServing && !(num(R.servings) > 0 && num(R.servings) <= 20);
+}
+function sbSheet(R){
+  const p = R.p, ps = p.perServing, more = S.sbQ.length - 1, sub = p.recipeServings ? ` · the recipe makes ${sbFrac(p.recipeServings)}` : '';
+  const n = num(R.servings), day = sbDate(p);
+  return `${head('From Supper Board' + (more > 0 ? ` (${more} more waiting)` : ''))}
+    <label class="fld" for="sb-name"><span>Name</span><input id="sb-name" data-bind="name" value="${esc(R.name)}" maxlength="80"></label>
+    <label class="fld" for="sb-serv"><span>Servings you ate${esc(sub)}</span><input id="sb-serv" data-bind="servings" inputmode="decimal" autocomplete="off" value="${esc(R.servings)}"></label>
+    ${day !== todayKey() ? `<p class="note">This one goes on <b>${esc(dayWord(day))}</b>.</p>` : ''}
+    <div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) => `<button type="button" class="chip" data-act="sbMeal" data-v="${k}" aria-pressed="${R.meal === k}" id="sbm-${k}">${l}</button>`).join('')}</div>
+    ${ps ? `<div class="tot" id="sb-tot" aria-live="polite">${sbTotals(R) || '<span>Servings: a number above 0, up to 20.</span>'}</div>
+      <p class="note num">Per serving: ${fmt(ps.kcal)} cal · P ${fmt1(ps.protein)} · C ${fmt1(ps.carbs)} · F ${fmt1(ps.fat)}</p>
+      ${p.addOnProtein ? `<label class="check" for="sb-addon"><input type="checkbox" id="sb-addon" data-bind="addOn"${R.addOn ? ' checked' : ''}> Add the protein add-on (+${fmt1(p.addOnProtein)} g protein each)</label>` : ''}`
+    : `<p class="note">Supper Board didn't send numbers for this one. ${S.apiKey ? 'Claude can estimate them from the recipe, and you check the estimate before it is added.' : 'Enter the numbers yourself, or add your Claude API key in Settings to have them estimated.'}</p>`}
+    ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
+    ${ps ? `<button type="button" class="primary" data-act="sbAdd" id="sb-add"${n > 0 && n <= 20 ? '' : ' disabled'}>Add to ${esc(dayWord(day))}</button>`
+      : S.apiKey ? `<button type="button" class="primary" data-act="sbEstimate" id="sb-est"${n > 0 && n <= 20 ? '' : ' disabled'}>Estimate with Claude</button><button type="button" class="btn" data-act="sbManual" id="sb-man">Enter the numbers myself</button>`
+      : `<button type="button" class="primary" data-act="sbManual" id="sb-man">Enter the numbers</button>`}
+    <div class="row2"><button type="button" class="btn" data-act="sbLater" id="sb-later">Not now</button><button type="button" class="btn danger" data-act="sbDiscard" id="sb-discard">Discard</button></div>`;
+}
+function sbReadServings(R){
+  const n = num(R.servings);
+  if (!(n > 0 && n <= 20)){ R.error = 'Servings must be above 0 and at most 20.'; renderSheet(); return 0; }
+  return n;
+}
+function sbAdd(){
+  const R = S.sheet, p = R.p; if (!p.perServing) return;
+  const n = sbReadServings(R); if (!n) return;
+  const name = (R.name || '').trim().slice(0, 80) || p.name, date = sbDate(p);
+  const e = makeEntry(date, 'meal', [sbItem(p, n, R.addOn, name)], { title: name, meal: R.meal, src: 'supperboard', sbId: p.id, exact: false, reviewed: true });
+  S.sbQ.shift();
+  addEntry(date, e, true);
+  sbSaved(p.id, R.source);
+  toast(`Added ${name}${date !== S.date ? ` to ${dayWord(date)}` : ''}`, () => { removeEntry(e.id); sbUnmark(p.id); });
+  sbNext();
+}
+function sbEstimate(){
+  const R = S.sheet, p = R.p, n = sbReadServings(R); if (!n) return;
+  if (navigator.onLine === false){ R.error = "You're offline. Try again when you're back online, or enter the numbers yourself."; renderSheet(); return; }
+  const text = sbDescribeText({ ...p, name: (R.name || '').trim() || p.name }, n);
+  S.sbQ.shift();
+  readNow({ text, caption: '', mode: 'meal', date: sbDate(p), meal: R.meal, sb: { p: { ...p, name: (R.name || '').trim().slice(0, 80) || p.name }, source: R.source, item: R.item, servings: n } });
+}
+function sbManual(){
+  const R = S.sheet, p = R.p, n = num(R.servings) > 0 && num(R.servings) <= 20 ? num(R.servings) : p.servingsEaten;
+  S.sbQ.shift();
+  openSheet({ kind: 'describe', mode: 'manual', text: '', error: '', meal: R.meal, manual: { name: (R.name || '').trim().slice(0, 80) || p.name }, sb: { p, source: R.source, date: sbDate(p), servings: n } });
+}
+// the entry is in the day; remember the id now, and tell the hook once the day is stored
+function sbSaved(id, source){
+  sbMark(id);
+  lastSave.then(ok => { if (ok) onSupperBoardSaved(id, source); });
+}
+// ---- hooks for the Firebase inbox stage (no Firebase yet) ----
+// stage 3: when source === 'inbox', delete fuelInbox/{uid}/items/{id} here (the entry is stored and the id is in sbImported)
+function onSupperBoardSaved(id, source){}
+// stage 3: "Discard" on an inbox item deletes it
+function onSupperBoardDiscarded(id, source){}
+// stage 3: an inbox item whose id was already imported is deleted without asking
+function onSupperBoardDuplicate(id, source){}
+
+// ===================================================================
 // events
 // ===================================================================
 document.addEventListener('click', ev => {
@@ -1909,10 +2108,15 @@ document.addEventListener('click', ev => {
       const m = R.manual, n = k => num(m[k]);
       if (!String(m.name || '').trim()){ R.error = 'Give it a name.'; renderSheet(); break; }
       if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ R.error = 'Enter at least the calories.'; renderSheet(); break; }
-      const it = { name: m.name.trim().slice(0, 80), portion: '', kind: 'food', ml: 0 };
+      const it = { name: m.name.trim().slice(0, 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : '', kind: 'food', ml: 0 };
       for (const k of NUTR) it[k] = n(k);
-      const e = makeEntry(S.date, 'meal', [it], { title: it.name.slice(0, 40), desc: '', meal: R.meal, src: 'manual', exact: true, reviewed: true });
-      closeSheet(); addEntry(S.date, e); break;
+      const date = R.sb ? R.sb.date : S.date;
+      const e = makeEntry(date, 'meal', [it], { title: it.name.slice(0, R.sb ? 80 : 40), desc: '', meal: R.meal, src: R.sb ? 'supperboard' : 'manual', exact: !R.sb, reviewed: true });
+      if (R.sb) e.sbId = R.sb.p.id;
+      const sb = R.sb;
+      closeSheet(); addEntry(date, e);
+      if (sb) sbSaved(sb.p.id, sb.source);
+      break;
     }
     case 'coach': openSheet({ kind: 'coach', mode: 'fit', text: '', photos: [], busy: false, result: null, error: '' }); break;
     case 'coachMode': if (R.busy) break; R.mode = b.dataset.v; R.result = null; R.error = ''; if (R.mode === 'snack'){ R.photos.forEach(p => URL.revokeObjectURL(p.url)); R.photos = []; } renderSheet(); break;
@@ -2082,6 +2286,17 @@ document.addEventListener('click', ev => {
       if (navigator.clipboard && navigator.clipboard.readText) navigator.clipboard.readText().then(t => { if (t && /fuel-log-backup/.test(t)){ S.pasteText = t; const bx = $('#pasteBox'); if (bx) bx.value = t; } }, () => {});
       break;
     }
+    // Supper Board
+    case 'sbPaste': sbPasteTap(); break;
+    case 'sbRead': sbReadBox(); break;
+    case 'sbReview': sbReview(); break;
+    case 'sbClearQ': S.sbQ.length = 0; render(); break;
+    case 'sbMeal': R.meal = b.dataset.v; renderSheet(); break;
+    case 'sbAdd': sbAdd(); break;
+    case 'sbEstimate': sbEstimate(); break;
+    case 'sbManual': sbManual(); break;
+    case 'sbLater': S.sbQ.shift(); sbNext(); break;
+    case 'sbDiscard': { const it = S.sbQ.shift(); if (it) onSupperBoardDiscarded(it.p.id, it.source); sbNext(); toast('Discarded'); break; }
     case 'pasteRestore': { const t = ($('#pasteBox') || {}).value || S.pasteText; if (restoreText(t)){ S.pasteOpen = false; S.pasteText = ''; render(); } break; }
     case 'undo': { const u = S.undo; S.undo = null; $('#toast').hidden = true; clearTimeout(toastT); if (u) u(); break; }
   }
@@ -2098,6 +2313,7 @@ document.addEventListener('input', ev => {
   if (!R) return;
   if (t.dataset.bind && R.kind === 'photo' && t.dataset.bind === 'time') R.timeSet = true;
   if (t.dataset.bind){ if (R.kind === 'edit' && ['title', 'caption'].includes(t.dataset.bind)) R.draft[t.dataset.bind] = t.type === 'checkbox' ? t.checked : t.value; else R[t.dataset.bind] = t.type === 'checkbox' ? t.checked : t.value;
+    if (R.kind === 'sb'){ sbRefresh(); return; }
     if (R.kind === 'label' && t.dataset.bind === 'custom'){ const n = num(t.value); if (n) { const it = { ...R.item, mult: n }, x = eff(it), tot = $('#lb-tot'); if (tot) tot.innerHTML = `<b class="num">${fmt(x.kcal)} cal</b><span class="num">Protein ${fmt(x.protein)} g · Carbs ${fmt(x.carbs)} g · Fat ${fmt(x.fat)} g</span>`; } }
     return; }
   if (t.dataset.mf){ R.manual[t.dataset.mf] = t.value; return; }

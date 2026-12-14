@@ -13,6 +13,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
 - **Describe it, or type the numbers.** Describe a meal in words, or enter exact numbers yourself.
 - **Drinks and water.** One-tap water sizes and common drinks. Coffee, tea, soda, juice, milk and energy drinks count toward your water by how much water is in them; alcohol doesn't. Alcohol is counted in US standard drinks. Caffeine has a daily total and a bedtime cutoff.
 - **Should I eat this?** Ask whether something fits what's left today, how much of it to eat, which dishes on a menu are best (snap the menu), or for a snack idea that suits the time of day and your macros so far.
+- **Paste from Supper Board.** In Supper Board, send a meal with the servings you ate; on Today, tap "Paste from Supper Board" (or paste the text into the box if the phone won't let Fuel Log read the clipboard). You check the name, meal, day and servings, and the totals are the recipe's per-serving numbers times what you ate. If the recipe has a protein add-on, it's a switch that starts off. A meal that arrives without numbers is estimated by Claude from its ingredients (you check the estimate), or you type the numbers if there's no API key. The same meal can't be logged twice. The text format is in [docs/fuel-log-handoff.md](docs/fuel-log-handoff.md).
 - **Quick add.** One-tap meals you've saved, recent foods, and "repeat yesterday's lunch."
 - **It learns your numbers.** Correct an item once and Fuel Log uses your numbers the next time that food shows up.
 - **Stats.** Daily, weekly and monthly calories, macros, water, alcohol and caffeine, compared with the period before.
@@ -46,6 +47,7 @@ One page, no build step:
 - `index.html`: the whole app (HTML, CSS and JavaScript). The log is kept in IndexedDB on the phone.
 - `sw.js`: offline support. Keeps the app, its icons and the Claude library on the phone.
 - `vendor/anthropic-sdk-0.131.0.js`: the official Anthropic TypeScript SDK, bundled for the browser with esbuild (MIT license in `vendor/anthropic-sdk-LICENSE.txt`). Loaded only when a photo or description is read.
+- `tests/smoke.js`: a Playwright check of the Supper Board paste flow at 390 px (`node tests/smoke.js`; needs Playwright with Chromium and python3).
 - `manifest.webmanifest` and `icons/`: the Home Screen icon. Regenerate the icons with `node source/make-icons.js` (needs Playwright); bump the `-v1` in the file names, `index.html`, `manifest.webmanifest` and `sw.js` when they change.
 
 Changes to `sw.js` or the cached files should bump the cache name in `sw.js` (`fuellog-shell-v2`).
