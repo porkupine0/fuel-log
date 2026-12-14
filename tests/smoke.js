@@ -286,7 +286,7 @@ async function inboxTests(browser, errors){
     await page.fill('#sb-serv', '2');
     ok(/1,216 cal/.test(await page.textContent('#sb-tot')), 'editing servings to 2 updates the total (1,216 cal)');
     await page.fill('#sb-serv', '1.5');
-    ok(/Protein 57 g · Carbs 9 g · Fat 73.5 g/.test(await page.textContent('#sb-tot')), 'macros are 57 / 9 / 73.5');
+    ok(/Protein 57 g · Carbs 9 g · Fat 74 g/.test(await page.textContent('#sb-tot')), 'macros are 57 / 9 / 74');
     await page.click('#sb-add');
     await page.waitForSelector('.entry');
     const title = await page.textContent('.entry .etitle');
@@ -300,7 +300,7 @@ async function inboxTests(browser, errors){
     const e = db1.entries[0];
     ok(e && e.src === 'supperboard' && e.sbId === SAMPLE.id && e.meal === 'dinner' && e.exact === false && e.reviewed === true, 'entry has src supperboard, sbId, meal, exact false, reviewed true');
     const it = e && e.items[0];
-    ok(it && it.kcal === 912 && it.protein === 57 && it.carbs === 9 && it.fat === 73.5 && it.portion === '1½ of 4 servings' && it.kind === 'food', 'item numbers and portion "1½ of 4 servings"');
+    ok(it && it.kcal === 912 && it.protein === 57 && it.carbs === 9 && it.fat === 74 && it.portion === '1½ of 4 servings' && it.kind === 'food', 'item numbers and portion "1½ of 4 servings"');
     ok(Array.isArray(db1.kv.sbImported) && db1.kv.sbImported.includes(SAMPLE.id), 'the id is saved in the kv store (sbImported)');
 
     console.log('Pasting the same one again');

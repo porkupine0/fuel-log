@@ -1923,7 +1923,7 @@ function sbMark(id){ if (!S.sbImported.includes(id)){ S.sbImported = [...S.sbImp
 function sbUnmark(id){ if (S.sbImported.includes(id)){ S.sbImported = S.sbImported.filter(x => x !== id); saveKV('sbImported', S.sbImported); } }
 // the entry's one item: perServing × servings, kcal to 1, grams to 1; the add-on's protein counts per serving
 function sbItem(p, n, addOn, name){
-  const r1 = v => Math.round(v * 10) / 10, ps = p.perServing;
+  const r1 = v => Math.round(v), ps = p.perServing;
   return { name, portion: sbPortion(p, n), kind: 'food', ml: 0, kcal: Math.round(ps.kcal * n), protein: r1((ps.protein + (addOn ? p.addOnProtein : 0)) * n), carbs: r1(ps.carbs * n), fat: r1(ps.fat * n) };
 }
 function sbDescribeText(p, n){
