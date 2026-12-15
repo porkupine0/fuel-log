@@ -3,7 +3,7 @@ Phone-first food log PWA. One file, index.html (~2,600 long lines). Never read i
 README.md says what the app does. docs/NIGHTLY.md is the improvement loop's roadmap and score log. docs/review-rubric.md is the fixed scoring rubric. docs/fuel-log-handoff.md is the contract with the Supper Board meal planner (porkupine0/meal-planner).
 
 ## Commands
-- Tests: python3 -m http.server is started by the test itself; run `NODE_PATH=$(npm root -g) node tests/smoke.js`. All checks must pass. Chromium + Playwright are preinstalled; don't install Playwright.
+- Tests: python3 -m http.server is started by the test itself; run `NODE_PATH=$(npm root -g) node tests/run-all.js`. All checks must pass. Chromium + Playwright are preinstalled; don't install Playwright.
 - UI checks: Playwright at 390 px wide, serviceWorkers: 'block', against a local http.server. porkupine0.github.io is blocked from the cloud container, so never test the live site.
 - Claude calls: tests mock api.anthropic.com. Real calls only for the reviewer's accuracy check, using the key in env var FUELLOG_CLAUDE_KEY if set (never print, log or commit it). Keep real calls under $1 a night.
 
