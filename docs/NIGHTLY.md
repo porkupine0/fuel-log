@@ -39,7 +39,7 @@ Coordinator rule: when a builder's report names a trade-off or something cut off
 
 Then the reviewer (docs/review-prompt.md).
 
-Deferred (with reason): self-hosting Firebase: wait until the user has tried the inbox on their phone. Unmarking a Supper Board id when its entry is deleted: changes the handoff contract in both repos; only if the user asks. Shared origin: every app on porkupine0.github.io (Supper Board keeps a key in localStorage there too) can read Fuel Log's stored key; the structural fix is a separate domain, the user's decision (raised with the user 2026-12-15).
+Deferred (with reason): self-hosting Firebase: wait until the user has tried the inbox on their phone. Unmarking a Supper Board id when its entry is deleted: changes the handoff contract in both repos; only if the user asks. Shared origin: every app on porkupine0.github.io (Supper Board keeps a key in localStorage there too) can read Fuel Log's stored key; the structural fix is a separate domain. User decided 2026-12-15: keep the shared address for now (don't re-raise unless they ask; the reviewer may still mark privacy for it). Inbox: the user thinks they signed in to Supper Board (2026-12-15) but hasn't confirmed a meal arriving in Fuel Log without pasting.
 
 ## History
 
