@@ -44,13 +44,15 @@ In the Home Screen app, Google's sign-in window sometimes doesn't come back. Tap
 
 Water, drinks, saved meals and typed numbers work without a key. Photos, labels, descriptions and the "Should I eat this?" answers need it.
 
-**Cost:** you pay Anthropic for what you use, about 2 to 4 cents per photo.
+**Cost:** you pay Anthropic for what you use, roughly 3 to 7 cents per photo (an estimate; it varies with the photo and the model).
 
 ## Your data
 
 Your log lives only on your phone, in the app's own storage. It isn't stored on a server. If the phone won't let Fuel Log save (private browsing, or no free space), it tells you each time, at most every 10 seconds. If you cleared the Day or Time while editing an entry, the entry keeps the day and time it had; an entry saved that way by an older version is moved back to a real day the next time Fuel Log opens.
 
 If you turn on the Supper Board inbox and sign in, meals you send from Supper Board pass through the family's Supper Board database (Google Firebase, the same one Supper Board uses for family sync) on their way to Fuel Log, and are deleted from it once you log or discard them here. A meal you put off with "Not now" stays there until you do. Your log itself still stays only on your phone; nothing from Fuel Log is sent to Firebase. Firebase keeps its own sign-in on the phone; it isn't in backups. The API key stays on the phone too, and is left out of backups unless you choose to include it when moving to another phone. Save a backup now and then (Settings → Backup & move); Fuel Log reminds you after a week.
+
+Fuel Log loads its fonts from Google Fonts on first load (Google can see that request, and the fonts are then cached). Firebase code is loaded from gstatic.com only if you sign in to the Supper Board inbox.
 
 ## How it's built
 
@@ -60,6 +62,7 @@ One page, no build step:
 - `sw.js`: offline support. Keeps the app, its icons and the Claude library on the phone.
 - `vendor/anthropic-sdk-0.131.0.js`: the official Anthropic TypeScript SDK, bundled for the browser with esbuild (MIT license in `vendor/anthropic-sdk-LICENSE.txt`). Loaded only when a photo or description is read.
 - `node tests/run-all.js` runs every test file below and fails if any does. `tests/amounts.js` checks typed amounts (1/2, 1 1/2, ½, 1,5) and the Supper Board add-on calories.
+- `tests/core.js`: day totals and portion math, water from drinks, standard drinks, built-in numbers, Stats, edit/delete/Undo, the describe, photo and label flows and the offline queue (Claude mocked), and the standard-food sodium top-up.
 - `tests/smoke.js`: a Playwright check of the Supper Board paste flow and the inbox at 390 px (`node tests/smoke.js`; needs Playwright with Chromium and python3). `tests/fbmock.js` is a small fake of the Firebase modules it serves in place of the real ones.
 - Firebase (`firebasejs 11.0.2` from gstatic.com) is loaded only after you sign in to the Supper Board inbox, and isn't part of the offline files in `sw.js`.
 - `manifest.webmanifest` and `icons/`: the Home Screen icon. Regenerate the icons with `node source/make-icons.js` (needs Playwright); bump the `-v1` in the file names, `index.html`, `manifest.webmanifest` and `sw.js` when they change.
