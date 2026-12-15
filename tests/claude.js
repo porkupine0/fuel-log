@@ -199,7 +199,7 @@ const COOKIE = item({ name: 'Chocolate chip cookie', portion: '1 medium cookie',
     await boot();
     reply = label({ name: 'Harbor Trail bar', portion: '1 bar (40 g)', kcal: 190, sodium_mg: 150, caffeine_mg: 3 }, { estimated: ['sodium'] });
     await page.evaluate(async png => {
-      const blob = await (await fetch('data:image/png;base64,' + png)).blob();
+      const blob = new Blob([Uint8Array.from(atob(png), c => c.charCodeAt(0))], { type: 'image/png' });
       await queueRead({ kind: 'photo', mode: 'label', blob, caption: '', date: S.date });
     }, png);
     await page.waitForFunction(() => [...S.days.values()].some(d => d.entries.some(e => e.src === 'label' && !e.status)), null, { timeout: 5000 }).catch(() => {});

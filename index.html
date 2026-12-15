@@ -2,6 +2,10 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'unsafe-inline' https://www.gstatic.com https://apis.google.com;
+  connect-src 'self' https://api.anthropic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;
+  img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src https://meal-planning-a2cb7.firebaseapp.com;
+  worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -3230,6 +3234,15 @@ function toast(msg, undo){
   document.documentElement.style.setProperty('--toast-h', Math.ceil(el.getBoundingClientRect().height) + 'px');
   toastArm(toastMs(msg, undo));
 }
+// a request the Content-Security-Policy blocked: logged every time, shown once per directive a session
+const cspSeen = new Set();
+document.addEventListener('securitypolicyviolation', e => {
+  const d = e.effectiveDirective || e.violatedDirective || 'unknown';
+  console.error(`Content-Security-Policy blocked ${d}: ${e.blockedURI || 'inline'}`);
+  if (cspSeen.has(d)) return;
+  cspSeen.add(d);
+  try { toast(`Fuel Log's security policy blocked something (${d}). If a feature stopped working, please report it.`); } catch (err){}
+});
 // how long a toast stays: at least 3 seconds (6 with Undo), plus time to read each word, never more than 20 seconds
 function toastMs(msg, undo){
   const words = String(msg == null ? '' : msg).trim().split(/\s+/).length;

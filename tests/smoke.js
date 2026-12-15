@@ -3,6 +3,7 @@
 // Needs Playwright with Chromium (require('playwright')) and python3 (serves the folder). Screenshots go to SHOT_DIR
 // (default: a temp folder, printed at the end). Exits 1 if anything fails.
 const { chromium } = require('playwright');
+require('./_cspguard');
 const { spawn } = require('child_process');
 const path = require('path');
 const os = require('os');
