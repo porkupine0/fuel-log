@@ -1071,6 +1071,10 @@ function banners(){
   const out = [];
   if (S.calOffer) out.push(calOfferView());
   if (S.sbQ.length && !S.sheet) out.push(sbBanner());
+  if (!S.meta.settingsSaved && !S.meta.targetsTipDone) out.push(`<div class="banner" id="targetsTip"><b>Set your targets</b>
+    <span>Fuel Log is using starting numbers, not yours. The target helper works out yours from your age, height, weight and goal.</span>
+    <div class="row"><button type="button" class="primary sm" data-act="goTargets" id="goTargets">Set my targets</button>
+    <button type="button" class="btn sm" data-act="targetsTipDone" id="targetsTipDone">Not now</button></div></div>`);
   if (isIOS && !standalone() && !S.meta.homeTipDone) out.push(`<div class="banner" id="homeTip"><b>Put Fuel Log on your Home Screen</b><span>Tap Share, then Add to Home Screen. Set it up there: a Home Screen app keeps its own data, separate from Safari, and iPhone won't clear it.${S.days.size ? ' Your log here can come along: Settings → Backup &amp; move → Copy for Home Screen.' : ''}</span><div class="row"><button type="button" class="btn sm" data-act="homeTipDone" id="homeTipDone">Got it</button></div></div>`);
   if (standalone() && !S.days.size && !S.meta.moveDone) out.push(`<div class="banner" id="moveIn"><b>Used Fuel Log in Safari before?</b><span>This Home Screen app keeps its own data, so it starts empty. In Safari, open ${esc(here())}, go to Settings → Backup &amp; move and tap Copy for Home Screen. Then come back and paste it here.</span><div class="row"><button type="button" class="btn sm" data-act="pasteOpen" id="moveInPaste">Paste my log</button><button type="button" class="btn sm" data-act="moveDone" id="moveInSkip">Start fresh</button></div></div>`);
   if (!S.apiKey) out.push(`<div class="banner" id="keyTip"><b>Set up photo reading</b><span>Add your Claude API key once, and every photo, label and description gets read for you. Water, drinks and your own numbers work without it.</span><div class="row"><button type="button" class="btn sm" data-act="goKey" id="goKey">Add my key</button></div></div>`);
@@ -1550,7 +1554,7 @@ function closeSheet(){
   stopTicker();
   if (S.sheet && S.sheet.photos) S.sheet.photos.forEach(p => URL.revokeObjectURL(p.url));
   if (S.sheet && S.sheet.kind === 'photo') URL.revokeObjectURL(S.sheet.url);
-  if (S.sheet && S.sheet.kind === 'sb' && S.sbQ[0] === S.sheet.item) S.sbQ.shift(); // closing the review sheet = "Not now" for that one
+  if (S.sheet && S.sheet.kind === 'sb' && S.sbQ[0] === S.sheet.item) sbPutOff(S.sheet.item); // closing the review sheet = "Not now" for that one
   S.sheet = null; sheetEl.hidden = true; panelEl.innerHTML = '';
   document.body.classList.remove('locked');
   document.querySelector('.wrap').inert = false;
@@ -1981,17 +1985,29 @@ function normEntry(e, date){
   if (typeof o.title !== 'string') o.title = o.items[0] ? o.items[0].name : 'Entry';
   return o;
 }
+function hash32(str){ let h = 0x811c9dc5; for (let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); }
 function restoreText(text){
   let o;
   try { o = JSON.parse(String(text || '').trim()); } catch (e){ toast("That doesn't look like a Fuel Log backup."); return false; }
   if (!o || typeof o !== 'object' || !Array.isArray(o.days)){ toast("That doesn't look like a Fuel Log backup."); return false; }
   // group by day first: entries from a day that isn't a real date go to the day of their time (else today)
   const groups = new Map(), grp = k => { if (!groups.has(k)) groups.set(k, { entries: [], train: undefined }); return groups.get(k); };
+  let bad = 0; // entries (or whole days) that couldn't be read at all
   for (const d of o.days){
-    if (!d || !Array.isArray(d.entries)) continue;
+    if (!d || typeof d !== 'object' || !Array.isArray(d.entries)){ bad++; continue; }
     const good = isKey(d.date);
     if (good){ const g = grp(d.date); if (typeof d.train === 'boolean' && g.train == null) g.train = d.train; }
-    for (const e of d.entries) if (e && typeof e === 'object' && e.id && Array.isArray(e.items) && !e.status){ const k = good ? d.date : dayForT(e.t); grp(k).entries.push(normEntry(e, k)); }
+    for (const e of d.entries){
+      if (!e || typeof e !== 'object' || Array.isArray(e)){ bad++; continue; }
+      if (e.status) continue; // an unfinished read waiting in the queue: not part of the log
+      const k = good ? d.date : dayForT(e.t), c = { ...e };
+      if (!Array.isArray(c.items)) c.items = [];
+      if (c.id == null || c.id === ''){ // no id: a stable one from date + time + title, so restoring the same backup twice adds nothing new
+        if (typeof c.t !== 'number' || !Number.isFinite(c.t)){ bad++; continue; }
+        c.id = 'r' + hash32(k + '|' + c.t + '|' + (typeof c.title === 'string' ? c.title : ''));
+      }
+      grp(k).entries.push(normEntry(c, k));
+    }
   }
   let nd = 0, ne = 0;
   for (const [date, g] of groups){
@@ -2012,7 +2028,11 @@ function restoreText(text){
   let key = false;
   if (typeof o.apiKey === 'string' && o.apiKey.trim() && !S.apiKey){ S.apiKey = o.apiKey; saveKV('secret', S.apiKey); key = true; }
   S.meta.moveDone = true; saveMeta();
-  toast(ne ? `Restored ${plural(ne, 'entry', 'entries')}${nd ? ` across ${plural(nd, 'new day')}` : ''}${nsv ? `, plus ${plural(nsv, 'one-tap meal')}` : ''}${key ? ', plus your API key' : ''}.` : nsv ? `Added ${plural(nsv, 'one-tap meal')}${key ? ' and your API key' : ''}.` : key ? 'Added your API key. Your log was already here.' : 'Nothing new to add. This phone already has all of it.');
+  const msg = ne ? `Restored ${plural(ne, 'entry', 'entries')}${nd ? ` across ${plural(nd, 'new day')}` : ''}${nsv ? `, plus ${plural(nsv, 'one-tap meal')}` : ''}${key ? ', plus your API key' : ''}.`
+    : nsv ? `Added ${plural(nsv, 'one-tap meal')}${key ? ' and your API key' : ''}.`
+    : key ? 'Added your API key. Your log was already here.'
+    : 'Nothing new to add. This phone already has all of it.';
+  toast(bad ? msg + ` ${plural(bad, 'entry', 'entries')} couldn't be read.` : msg);
   render(); processQueue();
   return true;
 }
@@ -2147,14 +2167,18 @@ function sbDescribeText(p, n){
 // Returns { queued, dups, bad, update, names }. Opens the review sheet when nothing else is open; otherwise a banner on Today waits.
 // opts.open === false: never open the sheet, only the banner (the inbox uses it for meals you already put off).
 function queueSupperBoard(payloads, source, opts){
-  const out = { queued: 0, dups: 0, bad: 0, update: 0, dupNames: [] };
+  const out = { queued: 0, dups: 0, bad: 0, update: 0, dupNames: [] }, fresh = [];
   for (let raw of payloads || []){
     if (typeof raw === 'string'){ try { raw = JSON.parse(raw); } catch (e){ out.bad++; continue; } }
     const r = sbValidate(raw);
     if (r.error){ if (r.error === 'version') out.update++; else out.bad++; continue; }
-    if (sbSeen(r.p.id) || S.sbQ.some(q => q.p.id === r.p.id) || (S.sheet && S.sheet.p && S.sheet.p.id === r.p.id)){ out.dups++; out.dupNames.push(r.p.name); onSupperBoardDuplicate(r.p.id, source); continue; }
-    S.sbQ.push({ p: r.p, source }); out.queued++;
+    const waiting = S.sbQ.some(q => q.p.id === r.p.id) || fresh.some(q => q.p.id === r.p.id) || (S.sheet && S.sheet.p && S.sheet.p.id === r.p.id);
+    if (sbSeen(r.p.id) || waiting){ out.dups++; out.dupNames.push(r.p.name); onSupperBoardDuplicate(r.p.id, source); continue; }
+    fresh.push({ p: r.p, source }); out.queued++;
   }
+  // a meal you just pasted goes ahead of pasted meals you put off ("Not now"), so it is the one reviewed next; everything else queues at the back
+  const at = source === 'paste' ? S.sbQ.findIndex(q => q.later && q.source === 'paste') : -1;
+  if (at >= 0 && !(S.sheet && S.sheet.kind === 'sb')) S.sbQ.splice(at, 0, ...fresh); else S.sbQ.push(...fresh);
   if (out.queued){ if ((!opts || opts.open !== false) && (!S.sheet || S.sheet.kind === 'sbPaste')) sbReview(); else render(); }
   return out;
 }
@@ -2197,10 +2221,17 @@ function sbBanner(){
 }
 function sbReview(){
   const it = S.sbQ[0]; if (!it) return;
+  delete it.later;
   openSheet({ kind: 'sb', item: it, p: it.p, source: it.source, name: it.p.name, meal: it.p.meal, servings: String(it.p.servingsEaten), addOn: false, error: '' });
 }
 // move on after one is dealt with
-function sbNext(){ if (S.sbQ.length) sbReview(); else closeSheet(); }
+function sbNext(){ if (S.sbQ.length && !S.sbQ[0].later) sbReview(); else closeSheet(); }
+// "Not now": a pasted meal exists nowhere else, so it stays in the queue (at the back, for this session) and the Today banner offers it again.
+// An inbox meal is still in the inbox, so it just leaves the queue and comes back on the next inbox check.
+function sbPutOff(it){
+  if (S.sbQ[0] === it) S.sbQ.shift();
+  if (it.source === 'paste' && !S.sbQ.includes(it)){ it.later = true; S.sbQ.push(it); }
+}
 // a read of the estimate failed or was stopped: put it back in the queue and show the review again
 function sbBack(sb, msg){
   if (!S.sbQ.some(q => q.p.id === sb.p.id)) S.sbQ.unshift(sb.item || { p: sb.p, source: sb.source });
@@ -2485,7 +2516,11 @@ document.addEventListener('click', ev => {
       if (ml > 5000){ R.error = "That's more than 5 liters. Check the amount."; renderSheet(); break; }
       closeSheet(); addWater(Math.round(ml)); break;
     }
-    case 'undoWater': removeEntry(b.dataset.id); toast('Removed the last water'); break;
+    case 'undoWater': {
+      const f = findEntry(b.dataset.id); if (!f) break;
+      const keep = clone(f.e), date = f.date; removeEntry(keep.id);
+      toast('Removed the last water', () => addEntry(date, keep, true)); break;
+    }
     case 'drinks': openSheet({ kind: 'drinks' }); break;
     case 'addDrink': closeSheet(); addDrink(DRINKS[i]); break;
     case 'addStd': { const add = STD_FOODS.filter(m => !S.saved.some(s => s.id === m.id)).slice(0, Math.max(0, 60 - S.saved.length)); if (add.length){ S.saved = [...S.saved, ...clone(add)]; saveKV('saved', S.saved); } S.meta.stdAdded = true; saveMeta(); render(); toast(add.length ? `Added ${plural(add.length, 'food')} to One tap` : 'Your standard foods are already in One tap'); break; }
@@ -2554,6 +2589,8 @@ document.addEventListener('click', ev => {
     case 'retryEntry': { const id = R.id; closeSheet(); retryQueued(id); break; }
     case 'describeInstead': { const f = findEntry(R.id); const cap = f ? f.e.caption || '' : ''; if (f) removeEntry(f.e.id); openSheet({ kind: 'describe', mode: S.apiKey ? 'ai' : 'manual', text: cap, error: '', meal: mealFor(new Date()), manual: {} }); break; }
     case 'removeFailed': if (!R.confirmDel){ R.confirmDel = true; renderSheet(); break; } { const id = R.id; closeSheet(); removeEntry(id); toast('Removed'); } break;
+    case 'goTargets': S.helperOpen = true; setTab('settings'); setTimeout(() => { const h = $('#helper'); if (h){ h.open = true; h.scrollIntoView({ block: 'start' }); } }, 50); break;
+    case 'targetsTipDone': S.meta.targetsTipDone = true; saveMeta(); render(); break;
     case 'homeTipDone': S.meta.homeTipDone = true; saveMeta(); render(); break;
     case 'moveDone': S.meta.moveDone = true; saveMeta(); render(); break;
     case 'goKey': setTab('settings'); setTimeout(() => { const k = $('#apikey'); if (k){ k.scrollIntoView({ block: 'center' }); k.focus(); } }, 50); break;
@@ -2704,7 +2741,7 @@ document.addEventListener('click', ev => {
     case 'sbAdd': sbAdd(); break;
     case 'sbEstimate': sbEstimate(); break;
     case 'sbManual': sbManual(); break;
-    case 'sbLater': S.sbQ.shift(); sbNext(); break;
+    case 'sbLater': if (S.sheet && S.sheet.item) sbPutOff(S.sheet.item); else S.sbQ.shift(); sbNext(); break;
     case 'ibStart': ibLoad().catch(() => {}); break;
     case 'ibGoogle': ibGoogle(); break;
     case 'ibRedirect': ibRedirect(); break;

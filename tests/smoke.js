@@ -354,7 +354,10 @@ async function inboxTests(browser, errors){
     await page.waitForFunction(() => document.querySelector('#sb-name') && document.querySelector('#sb-name').value === 'Meal B');
     await page.click('#sb-discard');
     await page.waitForSelector('#sheet', { state: 'hidden' });
-    ok(!(await page.isVisible('#sbWaiting')), 'nothing left waiting');
+    ok((await page.isVisible('#sbWaiting')) && /Meal A/.test(await page.textContent('#sbWaiting')), 'Meal A, put off with "Not now", is still offered on Today');
+    await page.click('#sbReviewBtn'); await page.waitForSelector('#sb-discard'); await page.click('#sb-discard');
+    await page.waitForSelector('#sheet', { state: 'hidden' });
+    ok(!(await page.isVisible('#sbWaiting')), 'nothing left waiting once it is discarded');
     const db3 = await dbRead(page);
     ok(!db3.kv.sbImported.includes('multi-a') && !db3.kv.sbImported.includes('multi-b') && db3.entries.length === 2, 'Not now and Discard log nothing and mark nothing');
 
