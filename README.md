@@ -22,6 +22,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
 - **Targets.** Daily targets, a target helper (from age, height, weight, activity and goal), an optional weekly calorie budget, and optional fiber, sugar and sodium.
 - **Workout days.** A checkbox on Today adds extra calories and carbs on a day you work out. Set your usual workout days and it's checked for you; uncheck it on a day you skip.
 - **Reminders.** Meal and water reminders added to your phone's Calendar.
+- **Easier to tap.** Every button, tab and switch is at least 44 px tall. While a sheet is open, the page behind it is switched off and the keyboard stays inside the sheet. The Undo message moves to the top of the screen so it never covers a sheet's buttons. Text still doesn't follow your phone's Larger Text setting.
 - **Spreadsheets and backups.** Export every entry or daily totals as CSV. Save a backup file, or copy your log to the Home Screen app or another phone. Photos still waiting to be read aren't included, and Fuel Log says so when you back up. Restoring adds what's missing and never replaces what's already on the phone; an odd entry from an old backup (an unknown meal, no time, no day) is tidied up so it shows on a day you can open.
 
 ## Setting it up

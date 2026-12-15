@@ -65,9 +65,9 @@ svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .mk-bg{fill:var(--ink)} .mk-fg{fill:var(--paper)}
 .netpill{font-size:12px;font-weight:700;border:2px solid var(--warn);color:var(--warn);border-radius:999px;padding:2px 9px}
 .tabs{display:grid;grid-template-columns:repeat(4,1fr);border:2px solid var(--ink);border-radius:10px;overflow:hidden;background:var(--card)}
-.tabs button{background:transparent;border:0;padding:9px 4px;font:800 13px/1.2 var(--display);font-stretch:85%;letter-spacing:.05em;text-transform:uppercase;color:var(--ink)}
+.tabs button{background:transparent;border:0;padding:0 4px;min-height:44px;font:800 13px/1.2 var(--display);font-stretch:85%;letter-spacing:.05em;text-transform:uppercase;color:var(--ink)}
 .tabs button+button{border-left:2px solid var(--ink)}
-.tabs button[aria-selected="true"]{background:var(--ink);color:var(--paper)}
+.tabs button[aria-current="page"]{background:var(--ink);color:var(--paper)}
 
 /* cards and banners */
 .card{background:var(--card);border:2px solid var(--ink);border-radius:14px;padding:14px;display:flex;flex-direction:column;gap:10px}
@@ -83,7 +83,7 @@ svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .daynav{display:flex;align-items:center;gap:10px}
 .daynav .d{flex:1;min-width:0;text-align:center;font:800 21px/1.1 var(--display);font-stretch:85%}
 .daynav .d small{display:block;font:500 13px/1.3 var(--body);color:var(--muted)}
-.navbtn{width:40px;height:40px;border-radius:50%;border:2px solid var(--ink);background:var(--card);color:var(--ink);font-size:20px;line-height:1;display:grid;place-items:center;padding:0;flex:none}
+.navbtn{width:44px;height:44px;border-radius:50%;border:2px solid var(--ink);background:var(--card);color:var(--ink);font-size:20px;line-height:1;display:grid;place-items:center;padding:0;flex:none}
 .workout{display:flex;align-items:center;gap:12px;background:var(--card);border:2px solid var(--line);border-radius:12px;padding:10px 12px;cursor:pointer;margin-top:-4px}
 .workout.on{border-color:var(--grain)}
 .workout input{width:24px;height:24px;accent-color:var(--grain);flex:none;margin:0}
@@ -136,15 +136,15 @@ svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .big{padding:18px;font:900 20px/1.1 var(--display);font-stretch:82%;text-transform:uppercase;letter-spacing:.05em}
 .big svg.i{width:24px;height:24px}
 .btn{background:var(--card);color:var(--ink);border:2px solid var(--ink);border-radius:12px;padding:11px 10px;font-weight:700;display:flex;align-items:center;justify-content:center;gap:7px;text-align:center;text-decoration:none;min-width:0}
-.btn.sm,.primary.sm{padding:7px 12px;font-size:14px;border-radius:10px}
+.btn.sm,.primary.sm{min-height:44px;padding:7px 12px;font-size:14px;border-radius:10px}
 .row2{display:grid;grid-template-columns:1fr 1fr;gap:10px}
 .row3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
 .row3 .btn{font-size:14px;padding:11px 6px;flex-direction:column;gap:3px}
 .coachbtn{background:var(--tint);border-color:var(--beet);color:var(--ink)}
 .wbox{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;background:var(--watertint);border-radius:12px;padding:10px 12px 12px}
 .wbox .wl{grid-column:1 / -1;font-weight:800;color:var(--water);display:flex;align-items:center;gap:6px}
-.wbtn{border:2px solid var(--water);color:var(--water);background:var(--card);border-radius:999px;padding:8px 2px;font-weight:700;font-size:14px;white-space:nowrap;min-width:0}
-.linkish{background:none;border:0;color:var(--muted);text-decoration:underline;text-underline-offset:3px;padding:4px;font-size:14px;align-self:center}
+.wbtn{border:2px solid var(--water);color:var(--water);background:var(--card);border-radius:999px;padding:8px 2px;min-height:44px;font-weight:700;font-size:14px;white-space:nowrap;min-width:0}
+.linkish{background:none;border:0;color:var(--muted);text-decoration:underline;text-underline-offset:3px;padding:4px 8px;font-size:14px;align-self:center;min-height:44px;display:inline-flex;align-items:center;justify-content:center}
 label.primary,label.btn,label.linkish{cursor:pointer}
 
 /* quick add chips */
@@ -152,7 +152,7 @@ label.primary,label.btn,label.linkish{cursor:pointer}
 .sect h3,.ghead{font:900 14px/1.2 var(--display);font-stretch:85%;text-transform:uppercase;letter-spacing:.06em}
 .scroll{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none;margin-inline:-16px;padding-inline:16px}
 .scroll::-webkit-scrollbar{display:none}
-.chip{border:2px solid var(--ink);background:var(--card);color:var(--ink);border-radius:999px;padding:7px 12px;font-weight:600;font-size:14px;white-space:nowrap;flex:none}
+.chip{border:2px solid var(--ink);background:var(--card);color:var(--ink);border-radius:999px;padding:7px 12px;min-height:44px;font-weight:600;font-size:14px;white-space:nowrap;flex:none}
 .chip[aria-pressed="true"]{background:var(--ink);color:var(--card)}
 .chip .num{color:var(--muted);margin-left:5px}
 .chip[aria-pressed="true"] .num{color:inherit}
@@ -178,7 +178,7 @@ label.primary,label.btn,label.linkish{cursor:pointer}
 
 /* stats and history */
 .seg{display:flex;border:2px solid var(--ink);border-radius:8px;overflow:hidden;flex:none}
-.seg button{border:0;background:var(--card);padding:6px 12px;font-weight:700;font-size:14px;color:var(--ink)}
+.seg button{border:0;background:var(--card);padding:6px 12px;min-height:44px;min-width:44px;font-weight:700;font-size:14px;color:var(--ink)}
 .seg button+button{border-left:2px solid var(--ink)}
 .seg button[aria-pressed="true"]{background:var(--ink);color:var(--card)}
 .phead{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
@@ -221,12 +221,13 @@ label.primary,label.btn,label.linkish{cursor:pointer}
 .toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0}
 .toggle .tl2{font-weight:700;min-width:0}
 .toggle .ts{display:block;font-size:13px;color:var(--muted);font-weight:400}
-.switch{width:52px;height:30px;border-radius:999px;padding:0;position:relative;background:var(--line);border:2px solid var(--ink);flex:none}
-.switch::after{content:"";position:absolute;top:3px;left:3px;width:20px;height:20px;border-radius:50%;background:var(--ink);transition:left .15s}
-.switch[aria-checked="true"]{background:var(--beet);border-color:var(--beet)}
-.switch[aria-checked="true"]::after{left:25px;background:var(--beet-ink)}
+.switch{width:56px;height:44px;border:0;padding:0;position:relative;background:none;flex:none}
+.switch::before{content:"";position:absolute;left:2px;top:7px;width:52px;height:30px;box-sizing:border-box;border-radius:999px;background:var(--line);border:2px solid var(--ink)}
+.switch::after{content:"";position:absolute;top:12px;left:7px;width:20px;height:20px;border-radius:50%;background:var(--ink);transition:left .15s}
+.switch[aria-checked="true"]::before{background:var(--beet);border-color:var(--beet)}
+.switch[aria-checked="true"]::after{left:29px;background:var(--beet-ink)}
 details.more{border-top:1px solid var(--line);padding-top:8px}
-details.more summary{cursor:pointer;font-weight:700}
+details.more summary{cursor:pointer;font-weight:700;min-height:44px;display:flex;align-items:center}
 details.more[open] summary{margin-bottom:10px}
 .slist{display:flex;flex-direction:column}
 .srow{display:flex;align-items:center;gap:10px;padding:8px 0;border-bottom:1px solid var(--line)}
@@ -242,7 +243,7 @@ details.more[open] summary{margin-bottom:10px}
 .sh-panel{background:var(--card);color:var(--ink);width:100%;max-width:580px;max-height:92%;overflow-y:auto;border-radius:18px 18px 0 0;padding:16px 16px calc(22px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:12px;overscroll-behavior:contain}
 .sh-head{display:flex;align-items:center;justify-content:space-between;gap:12px}
 .sh-head h2{font-size:25px;font-weight:900;font-stretch:78%;min-width:0;overflow-wrap:anywhere}
-.x{width:38px;height:38px;border-radius:50%;border:2px solid var(--ink);background:none;color:var(--ink);font-size:16px;line-height:1;flex:none;padding:0}
+.x{width:44px;height:44px;border-radius:50%;border:2px solid var(--ink);background:none;color:var(--ink);font-size:16px;line-height:1;flex:none;padding:0}
 .desc{font-size:15px}
 .hint{font-size:13px;border-left:4px solid var(--line);padding-left:10px}
 .hint.low{border-color:var(--warn)} .hint.medium{border-color:var(--grain)} .hint.high{border-color:var(--avocado)}
@@ -258,11 +259,11 @@ details.more[open] summary{margin-bottom:10px}
 .mine{font-size:10px;font-weight:800;letter-spacing:.08em;text-transform:uppercase;color:var(--good);margin-left:6px}
 .iact{display:flex;flex-wrap:wrap;align-items:center;gap:6px}
 .mults{display:flex;border:2px solid var(--ink);border-radius:8px;overflow:hidden;flex:none;max-width:100%}
-.m{border:0;background:var(--card);color:var(--ink);padding:5px 9px;font-weight:700;font-size:13px}
+.m{border:0;background:var(--card);color:var(--ink);padding:5px 9px;min-width:44px;min-height:44px;font-weight:700;font-size:13px}
 .m+.m{border-left:2px solid var(--ink)}
 .m[aria-pressed="true"]{background:var(--ink);color:var(--card)}
 .sm{padding:5px 10px;font-size:13px;border-radius:8px}
-.ghost{background:none;border:2px solid var(--line);color:var(--ink);font-weight:700}
+.ghost{min-height:44px;background:none;border:2px solid var(--line);color:var(--ink);font-weight:700}
 .danger{color:var(--warn);border-color:var(--warn)}
 .efields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .efields .wide{grid-column:1 / -1}
@@ -273,7 +274,7 @@ details.more[open] summary{margin-bottom:10px}
 .tot{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;border-top:3px solid var(--ink);padding-top:8px}
 .tot b{font:900 22px/1 var(--display);font-stretch:82%}
 .tot span{font-size:13px;color:var(--muted)}
-.check{display:flex;align-items:center;gap:10px;font-weight:600}
+.check{display:flex;align-items:center;gap:10px;font-weight:600;min-height:44px}
 .check input{width:20px;height:20px;accent-color:var(--beet);flex:none}
 .preview{max-width:100%;max-height:220px;object-fit:cover;border-radius:12px;align-self:center}
 .thumbs{display:flex;gap:8px;flex-wrap:wrap}
@@ -294,9 +295,10 @@ details.more[open] summary{margin-bottom:10px}
 .pick .ph{display:flex;justify-content:space-between;gap:10px;align-items:baseline}
 .pick b{font-weight:800;min-width:0;overflow-wrap:anywhere}
 .pick .nums{font-size:13px;color:var(--muted)}
-.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--ink);color:var(--paper);border-radius:999px;padding:10px 12px 10px 18px;display:flex;gap:12px;align-items:center;font-weight:600;width:max-content;max-width:calc(100% - 32px);box-shadow:0 8px 24px var(--shadow)}
-.toast button{background:var(--paper);color:var(--ink);border:0;border-radius:999px;padding:6px 12px;font-weight:800;flex:none}
-@media (max-width:360px){.left b{font-size:17px}.left span{font-size:9.5px;letter-spacing:0}.row3 .btn{font-size:13px}.wbtn{font-size:12.5px}.cal .v{font-size:44px}.facts h2{font-size:34px}.tabs button{font-size:12px;letter-spacing:.02em}}
+.toast{position:fixed;left:50%;transform:translateX(-50%);bottom:calc(16px + env(safe-area-inset-bottom,0px));z-index:30;background:var(--ink);color:var(--paper);border-radius:999px;padding:4px 4px 4px 18px;display:flex;gap:12px;align-items:center;font-weight:600;width:max-content;max-width:calc(100% - 32px);box-shadow:0 8px 24px var(--shadow)}
+.toast button{background:var(--paper);color:var(--ink);border:0;border-radius:999px;padding:6px 14px;min-height:44px;min-width:44px;font-weight:800;flex:none}
+body.locked .toast{bottom:auto;top:calc(8px + env(safe-area-inset-top,0px))}
+@media (max-width:360px){.tgrid{grid-template-columns:1fr}.tgrid .tgrid{grid-template-columns:1fr 1fr}.left b{font-size:17px}.left span{font-size:9.5px;letter-spacing:0}.row3 .btn{font-size:13px}.wbtn{font-size:12.5px}.cal .v{font-size:44px}.facts h2{font-size:34px}.tabs button{font-size:12px;letter-spacing:.02em}}
 @media (prefers-reduced-motion:reduce){.pulse{animation:none}.switch::after{transition:none}}
 </style>
 </head>
@@ -308,11 +310,11 @@ details.more[open] summary{margin-bottom:10px}
       <h1>Fuel Log</h1>
       <span class="netpill" id="netpill" hidden>Offline</span>
     </div>
-    <nav class="tabs" role="tablist" aria-label="Sections">
-      <button type="button" role="tab" id="tab-today" data-tab="today" aria-selected="true">Today</button>
-      <button type="button" role="tab" id="tab-stats" data-tab="stats" aria-selected="false">Stats</button>
-      <button type="button" role="tab" id="tab-history" data-tab="history" aria-selected="false">History</button>
-      <button type="button" role="tab" id="tab-settings" data-tab="settings" aria-selected="false">Settings</button>
+    <nav class="tabs" aria-label="Sections">
+      <button type="button" id="tab-today" data-tab="today" aria-current="page">Today</button>
+      <button type="button" id="tab-stats" data-tab="stats">Stats</button>
+      <button type="button" id="tab-history" data-tab="history">History</button>
+      <button type="button" id="tab-settings" data-tab="settings">Settings</button>
     </nav>
   </header>
   <main id="view"><p class="note">Opening your log…</p></main>
@@ -951,7 +953,7 @@ function rollDay(){
 }
 function render(){
   rollDay();
-  document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === S.tab)));
+  document.querySelectorAll('[data-tab]').forEach(b => { if (b.dataset.tab === S.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   $('#netpill').hidden = navigator.onLine !== false;
   const v = $('#view'), a = document.activeElement;
   if (a && v.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')){ S.viewStale = true; return; }
@@ -1453,6 +1455,7 @@ function openSheet(state){
   if (!S.sheet) lastFocus = document.activeElement;
   S.sheet = state;
   document.body.classList.add('locked');
+  document.querySelector('.wrap').inert = true; // the page behind a sheet can't be tapped, tabbed to or read by a screen reader
   sheetEl.hidden = false;
   renderSheet(true);
 }
@@ -1464,8 +1467,11 @@ function closeSheet(){
   if (S.sheet && S.sheet.kind === 'sb' && S.sbQ[0] === S.sheet.item) S.sbQ.shift(); // closing the review sheet = "Not now" for that one
   S.sheet = null; sheetEl.hidden = true; panelEl.innerHTML = '';
   document.body.classList.remove('locked');
+  document.querySelector('.wrap').inert = false;
+  const lfId = lastFocus && lastFocus.id;
   render();
-  if (lastFocus && document.contains(lastFocus)) lastFocus.focus({ preventScroll: true });
+  const back = lastFocus && document.contains(lastFocus) ? lastFocus : lfId ? document.getElementById(lfId) : null; // render() rebuilds the page, so find the opener again by id
+  if (back) back.focus({ preventScroll: true }); else document.getElementById('tab-' + S.tab).focus({ preventScroll: true });
 }
 function renderSheet(first){
   const R = S.sheet; if (!R) return;
@@ -2671,6 +2677,13 @@ document.addEventListener('change', ev => {
 document.addEventListener('keydown', ev => {
   const t = ev.target;
   if ((ev.key === 'Enter' || ev.key === ' ') && t.dataset && t.dataset.file && t.tagName === 'LABEL'){ ev.preventDefault(); document.getElementById(t.dataset.file).click(); return; }
+  if (ev.key === 'Tab' && S.sheet){ // keep keyboard focus inside the open sheet
+    const f = [...panelEl.querySelectorAll('button, input, textarea, select, summary, a[href], [tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled && x.offsetParent !== null);
+    const i = f.indexOf(document.activeElement);
+    if (!f.length){ ev.preventDefault(); return; }
+    if (i < 0 || (ev.shiftKey && i === 0) || (!ev.shiftKey && i === f.length - 1)){ ev.preventDefault(); f[ev.shiftKey ? f.length - 1 : 0].focus(); }
+    return;
+  }
   if (ev.key === 'Escape' && S.sheet){ if (S.sheet.kind === 'reading'){ if (readCtl) readCtl.abort(); } else closeSheet(); return; }
   if (ev.key === 'Enter' && t.id === 'ed-fix'){ ev.preventDefault(); $('#fixIt') && $('#fixIt').click(); }
   if (ev.key === 'Enter' && t.id === 'caption'){ ev.preventDefault(); t.blur(); }
