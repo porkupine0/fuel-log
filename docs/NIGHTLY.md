@@ -16,6 +16,7 @@ Started 2026-12-15 at the user's request. Runs every night at 12:47 AM Central (
 (one line per night, from the reviewer's SCORES line; full reviews in docs/nightly/)
 
 2026-12-15 baseline overall=6.6 accuracy=6 bugs=5 data=6 usability=7 ui=8 a11y=6 offline=8 privacy=8 claude=8 perf=9 tests=4 code=7 | serious=3 major=5 minor=9 | real-Claude accuracy not tested (no key)
+2026-12-15 night1 overall=7.2 accuracy=9 bugs=6 data=5 usability=8 ui=8 a11y=5 offline=8 privacy=8 claude=8 perf=9 tests=7 code=7 | serious=2 major=3 minor=8 | deployed (both serious pre-existing on live) | real-Claude mean kcal error ~1.2%
 
 ## Roadmap for the next night
 Night 1 (2026-12-15 12:47 AM Central). Findings refer to docs/nightly/review-2026-12-15-baseline.md. One chat at a time, in order; after each, rerun its checks and the full test suite yourself before starting the next.
