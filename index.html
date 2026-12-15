@@ -1050,8 +1050,14 @@ const MEAL_SCHEMA = { type: 'object', additionalProperties: false, required: ['t
     note: { type: 'string' }
   }
   };
-const LABEL_SCHEMA = { type: 'object', additionalProperties: false, required: ['name', 'serving_size', 'servings_per_container', 'per_serving', 'note'],
-  properties: { name: { type: 'string' }, serving_size: { type: 'string' }, servings_per_container: { type: 'number' }, per_serving: ITEM, note: { type: 'string' } } };
+const FIX_ITEM = { ...ITEM, required: [...ITEM.required, 'from', 'unchanged'], properties: { ...ITEM.properties, from: { type: 'integer' }, unchanged: { type: 'boolean' } } };
+const FIX_SCHEMA = { ...MEAL_SCHEMA, properties: { ...MEAL_SCHEMA.properties, items: { type: 'array', items: FIX_ITEM } } };
+const EST_FIELDS = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'caffeine', 'ml'];
+const LABEL_SCHEMA = { type: 'object', additionalProperties: false,
+  required: ['name', 'serving_size', 'servings_per_container', 'per_serving', 'caffeine_source', 'estimated', 'note'],
+  properties: { name: { type: 'string' }, serving_size: { type: 'string' }, servings_per_container: { type: 'number' }, per_serving: ITEM,
+    caffeine_source: { type: 'string', enum: ['printed', 'known', 'none'] }, estimated: { type: 'array', items: { type: 'string', enum: EST_FIELDS } },
+    note: { type: 'string' } } };
 const ADVICE_SCHEMA = { type: 'object', additionalProperties: false, required: ['title', 'description', 'items', 'verdict', 'headline', 'advice', 'suggested_multiplier', 'suggested_portion'],
   properties: { title: { type: 'string' }, description: { type: 'string' }, items: { type: 'array', items: ITEM }, verdict: { type: 'string', enum: ['yes', 'adjust', 'no'] },
     headline: { type: 'string' }, advice: { type: 'string' }, suggested_multiplier: { type: 'number' }, suggested_portion: { type: 'string' } } };
@@ -1242,38 +1248,65 @@ async function readLabel({ blob, caption, signal }){
     text: `This is a photo of a nutrition facts label (or a package). Read it exactly. Give the product name, the serving size as printed, ` +
       `servings per container (0 if not shown), and the numbers for one serving in "per_serving" (use the serving size as its portion; for a ` +
       `drink, set kind to "drink" and its ml).${caption ? `\nThe person's caption: "${caption.slice(0, 300)}"` :
-      ''} If something isn't printed, estimate it and say so in the note.`
+      ''} Use the printed numbers exactly. Caffeine: "caffeine_source" is "printed" if the label prints it, "known" if it isn't printed but ` +
+      `the product is a known caffeinated one (coffee, tea, energy drink, cola, chocolate), otherwise "none" with 0 caffeine. If another number ` +
+      `isn't printed, estimate it, list its field in "estimated" and say so in the note.`
   }];
   const r = await ask({ content, schema: LABEL_SCHEMA, effort: 'medium', signal });
   if (!r || typeof r !== 'object') throw { kind: 'bad' };
   const item = cleanItem(r.per_serving, true);
   if (r.serving_size) item.portion = clip(r.serving_size, 60);
   item.name = clip(r.name || item.name, 80) || 'Packaged food';
+  item.exact = true;
+  const src = ['printed', 'known'].includes(r.caffeine_source) ? r.caffeine_source : 'none';
+  if (src === 'none') item.caffeine = 0;
+  const est = EST_FIELDS.filter(k => k !== 'caffeine' && Array.isArray(r.estimated) && r.estimated.includes(k) && (k !== 'ml' || item.kind !== 'food'));
+  if (src === 'known' && item.caffeine > 0) est.push('caffeine');
+  if (est.length) item.est = est;
   return { name: item.name, serving: item.portion, perContainer: num(r.servings_per_container), item, note: String(r.note || '').slice(0, 200) };
 }
+const EST_WORD = { kcal: 'calories', protein: 'protein', carbs: 'carbs', fat: 'fat', fiber: 'fiber', sugar: 'sugar', sodium: 'sodium', caffeine: 'caffeine', ml: 'volume' };
+const estText = it => Array.isArray(it.est) && it.est.length ? `Not on the label, estimated: ${it.est.map(k => EST_WORD[k] || k).join(', ')}.` : '';
+// Claude sees every field of each item and says which original each returned item is. Items it didn't change keep their original
+// object (exact flags and unrounded numbers included); only new or changed items are cleaned and rounded.
+const FIX_KEYS = ['name', 'portion', 'kind', 'drink_type', 'ml', 'alcohol', 'std_drinks', 'caffeine_mg', 'kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium_mg'];
+function fixView(it, i){
+  const x = eff(it), o = { id: i, name: it.name, portion: it.portion || '', amount: +it.mult > 0 ? +it.mult : 1, kind: it.kind || 'food',
+    drink_type: it.dtype || 'none', ml: x.ml, alcohol: !!it.alcohol, std_drinks: x.std, caffeine_mg: x.caffeine, kcal: x.kcal, protein: x.protein,
+    carbs: x.carbs, fat: x.fat, fiber: x.fiber, sugar: x.sugar, sodium_mg: x.sodium };
+  if (it.exact) o.exact = true;
+  if (Array.isArray(it.est) && it.est.length) o.estimated = it.est;
+  return o;
+}
 async function fixMeal(draft, words, signal){
-  const items = draft.items.map(it => ({
-    name: it.name,
-    portion: it.portion,
-    amount: it.mult || 1,
-    kind: it.kind,
-    kcal: eff(it).kcal,
-    protein: eff(it).protein,
-    carbs: eff(it).carbs,
-    fat: eff(it).fat
-  }));
+  const views = draft.items.map(fixView);
   const content = [{
     type: 'text',
-    text: `Here is a diary entry titled "${draft.title}". Its items, with the amount eaten already applied to the ` +
-      `numbers:\n${JSON.stringify(items)}\nThe person says: "${String(words).slice(0, 500)}"\nReturn the corrected entry: every item that should ` +
-      `be in it, with numbers for what was actually eaten. Keep items the person didn't mention as they are.${foodHints()}`
+    text: `Here is a diary entry titled "${draft.title}". Its items, with the amount eaten already applied to the numbers ("exact" ones ` +
+      `were read from a label):\n${JSON.stringify(views)}\nThe person says: "${String(words).slice(0, 500)}"\nReturn the corrected entry: every ` +
+      `item that should be in it, with numbers for what was actually eaten. For each item give "from": the id of the item it came from, or -1 ` +
+      `for a new item. Set "unchanged" to true for an item the person's words don't change, and copy it as it is. Leave out an item only ` +
+      `if the person says it wasn't eaten.${foodHints()}`
   }];
-  // numbers here are already for the amount eaten, so saved numbers go only on items that are new to the entry
-  const m = cleanMeal(await ask({ content, schema: MEAL_SCHEMA, effort: 'low', signal }), true);
-  const had = new Map(draft.items.map(it => [norm(it.name) + '|' + norm(it.portion), it]));
-  const fresh = m.items.filter(it => !had.has(norm(it.name) + '|' + norm(it.portion)));
-  const mined = applyMine(fresh);
-  m.items = m.items.map(it => { const old = had.get(norm(it.name) + '|' + norm(it.portion)); return old ? (old.mine ? { ...it, mine: true } : it) : mined[fresh.indexOf(it)]; });
+  const r = await ask({ content, schema: FIX_SCHEMA, effort: 'low', signal });
+  const m = cleanMeal(r, true), raw = Array.isArray(r.items) ? r.items.slice(0, 20) : [], used = new Set();
+  const copied = (x, v) => FIX_KEYS.every(f => typeof v[f] === 'number' ? Math.abs(num(x[f]) - v[f]) < 1e-6 : String(x[f] == null ? '' : x[f]) === String(v[f]));
+  let kept = 0;
+  const items = m.items.map((it, k) => {
+    const x = raw[k] || {}, said = Number.isInteger(x.from);
+    let i = said && x.from >= 0 && x.from < draft.items.length ? x.from : -1;
+    if (i < 0) i = views.findIndex((v, j) => !used.has(j) && copied(x, v));
+    if (i < 0 && !said) i = draft.items.findIndex((o, j) => !used.has(j) && norm(o.name) === norm(it.name) && norm(o.portion) === norm(it.portion));
+    if (i < 0) return applyMine([it])[0];
+    const old = draft.items[i], dup = used.has(i);
+    used.add(i);
+    if (x.unchanged !== true && !copied(x, views[i])){ const c = old.exact ? cleanItem(x, true) : it; return old.mine ? { ...c, mine: true } : c; }
+    if (dup) return clone(old);
+    kept++; return old;
+  });
+  const allKept = kept === items.length;
+  m.items = draft.exact && !allKept ? items.map(it => draft.items.includes(it) && !it.exact ? { ...it, exact: true } : it) : items;
+  m.allKept = allKept;
   return m;
 }
 
@@ -1387,7 +1420,7 @@ async function processQueue(){
           items: [result.item],
           exact: true,
           reviewed: false,
-          note: result.note ? `${one} ${result.note}` : one
+          note: [one, result.note, estText(result.item)].filter(Boolean).join(' ')
         });
       } else {
         if (!result.items.length){ e.status = 'failed'; e.error = result.note || 'No food or drink found in that photo.'; delete e.qid; await doneWith(q, again.date); render(); continue; }
@@ -2345,6 +2378,7 @@ function itemRow(it, i, R){
     <div class="ihead"><span class="iname">${kindTag ? `<span class="kind">${kindTag}</span>` : ''}${esc(it.name)}${it.mine ?
       '<span class="mine">your numbers</span>' : ''}</span><span class="ikcal num" id="ik-${i}">${fmt(x.kcal)}</span></div>
     <div class="isub num" id="is-${i}">${sub}</div>
+    ${estText(it) ? `<div class="note" id="ie-${i}">${esc(estText(it))}</div>` : ''}
     <div class="note mhint" id="mh-${i}">Scales what you logged</div>
     <div class="iact">
       <div class="mults" role="group" aria-label="Scale what you logged of the ${esc(it.name)}">${MULTS.map((m, k) =>
@@ -2524,6 +2558,7 @@ function labelSheet(R){
     <p class="desc num">Per serving${R.serving ? ` (${esc(R.serving)})` : ''}: ${fmt(R.item.kcal)} cal · P ${fmt1(R.item.protein)} g · ` +
       `C ${fmt1(R.item.carbs)} g · F ${fmt1(R.item.fat)} g${R.perContainer ? ` · ${plural(R.perContainer, 'serving')} per container` : ''}</p>
     ${R.note ? `<p class="hint">${esc(R.note)}</p>` : ''}
+    ${estText(R.item) ? `<p class="note" id="lb-est">${esc(estText(R.item))}</p>` : ''}
     <div class="fld"><span>How many servings?</span><div class="chips">${opts.map(v =>
       `<button type="button" class="chip" data-act="servings" data-v="${v}" aria-pressed="${same(R.servings, v)}" id="sv-n-${String(v).replace('.',
       '-')}">${fmt1(v)}</button>`).join('')}${R.perContainer > 1 ?
@@ -3869,7 +3904,7 @@ document.addEventListener('click', ev => {
         if (r.desc) R.draft.desc = r.desc;
         R.draft.note = r.note;
         R.draft.confidence = r.confidence;
-        R.draft.exact = false;
+        R.draft.exact = !!R.draft.exact && r.allKept;
         R.fix = '';
       }).catch(e => { if (S.sheet === R && !(e && e.kind === 'cancel')) R.fixError = errText(e && e.kind ? e : { kind: 'api' }); })
         .finally(() => { readCtl = null; if (S.sheet === R){ R.busy = false; renderSheet(); } });
@@ -4133,7 +4168,10 @@ document.addEventListener('input', ev => {
     const f = t.dataset.f;
     if (f === 'remember'){ it.remember = t.checked; return; }
     if (f === 'name' || f === 'portion') it[f] = t.value;
-    else { const raw = t.value.trim(), v = raw ? nutrIn(f, raw).n : 0; if (isNaN(v)) return; it[f] = v; fieldErr(t, false); }
+    else {
+      const raw = t.value.trim(), v = raw ? nutrIn(f, raw).n : 0; if (isNaN(v)) return; it[f] = v; fieldErr(t, false);
+      if (Array.isArray(it.est)){ it.est = it.est.filter(k => k !== f); if (!it.est.length) delete it.est; }
+    }
     it.edited = true; if (it.remember === undefined) it.remember = true; delete it.mine;
     refreshEdit();
   }
