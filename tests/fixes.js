@@ -36,7 +36,7 @@ const meal = (title, items) => ({ title, description: 'x', confidence: 'medium',
       window.setTimeout = (fn, ms, ...a) => { if (ms >= 45000){ window.__timers.push({ fn, ms }); return -1; } return real(fn, ms, ...a); };
     });
     const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, parseAmount, cleanItem, clip, STD_FOODS, DRINKS, processQueue });\n' + src.slice(at);
+    const hooked = src.slice(0, at) + 'Object.assign(window, { S, parseAmountU, cleanItem, clip, STD_FOODS, DRINKS, processQueue });\n' + src.slice(at);
     await page.route('**/index.html', route => route.fulfill({ status: 200, contentType: 'text/html', body: hooked }));
     let reply = null, status = 200;
     await page.route('https://api.anthropic.com/**', route => {
@@ -69,7 +69,7 @@ const meal = (title, items) => ({ title, description: 'x', confidence: 'medium',
     // ---------------------------------------------------------------- #6 amounts
     console.log('Typed amounts: units and k');
     await boot();
-    const pa = t => page.evaluate(t => parseAmount(t), t);
+    const pa = t => page.evaluate(t => parseAmountU(t).n, t);
     for (const [t, v] of [['1.5k', 1500], ['2k', 2000], ['1.5 K', 1500], ['16 oz', 16], ['20g', 20], ['2 cups', 2], ['5 fl oz', 5], ['1 1/2 tbsp', 1.5], ['2 servings', 2], ['0.5 scoop', 0.5], ['300 kcal', 300], ['2x', 2], ['1.5 ×', 1.5], ['1/2', 0.5], ['½', 0.5], ['2,500', 2500]])
       ok(await pa(t) === v, `"${t}" reads as ${v}`);
     for (const t of ['12 apples', '5 foo', '1/', 'abc', 'k', '3 sl', '1.5.2']) ok(Number.isNaN(await pa(t)), `"${t}" is unreadable`);

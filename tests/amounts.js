@@ -64,7 +64,7 @@ const dbRead = pg => pg.evaluate(() => new Promise((res, rej) => {
 
     const section = async (name, fn) => { console.log(name); try { await fn(); } catch (e){ failed++; console.log('  FAIL (exception) ' + String(e && e.message || e).split('\n')[0]); } };
 
-    // parseAmount lives inside the app, so exercise it through the Supper Board servings box (608 cal per serving, 1 to 20 allowed)
+    // the number reader lives inside the app, so exercise it through the Supper Board servings box (608 cal per serving, 1 to 20 allowed)
     await section('Typed amounts are read the same way everywhere', async () => {
       const { ctx, pg } = await open();
       await pg.click('#sbPaste'); await pg.waitForSelector('#sb-text'); await pg.fill('#sb-text', text(sample())); await pg.click('#sb-read'); await pg.waitForSelector('#sb-add');
@@ -169,12 +169,16 @@ const dbRead = pg => pg.evaluate(() => new Promise((res, rej) => {
     await section('Water, Other', async () => {
       const { ctx, pg } = await open();
       const other = async v => { await pg.click('#w-other'); await pg.waitForSelector('#wo-amt'); await pg.fill('#wo-amt', v); await pg.click('#wo-add'); };
-      await other('1/2'); await sheetGone(pg); await pg.waitForTimeout(300);
+      await other('1/2 oz'); await sheetGone(pg); await pg.waitForTimeout(300);
       let e = (await dbRead(pg)).entries;
-      ok(e.length === 1 && e[0].items[0].ml === 15, 'half an ounce is 15 ml (not 12 oz = 355 ml)' + (e.length ? ` (got ${e[0].items[0].ml})` : ''));
-      await other('1 1/2'); await sheetGone(pg); await pg.waitForTimeout(300);
+      ok(e.length === 1 && e[0].items[0].ml === 15, 'half an ounce typed with its unit is 15 ml (not 12 oz = 355 ml)' + (e.length ? ` (got ${e[0].items[0].ml})` : ''));
+      await other('1 1/2 oz'); await sheetGone(pg); await pg.waitForTimeout(300);
       e = (await dbRead(pg)).entries;
       ok(e.length === 2 && e.some(x => x.items[0].ml === 44), '1 1/2 oz is 44 ml');
+      await pg.click('#w-other'); await pg.waitForSelector('#wo-amt'); await pg.fill('#wo-amt', '1/2'); await pg.click('#wo-add');
+      await pg.waitForSelector('#sheet-panel .err');
+      ok(/oz\?/.test(await pg.textContent('#sheet-panel .err')) && (await dbRead(pg)).entries.length === 2, 'a plain "1/2" in the oz setting is questioned, not logged');
+      await pg.click('#sh-close');
       await pg.click('#w-other'); await pg.waitForSelector('#wo-amt');
       await pg.fill('#wo-amt', 'lots'); await pg.click('#wo-add');
       await pg.waitForSelector('#sheet-panel .err');
@@ -187,7 +191,7 @@ const dbRead = pg => pg.evaluate(() => new Promise((res, rej) => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
       await ctx.route(/gstatic\.com\/firebasejs\//, r => r.abort());
       const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-      const hooked = src.slice(0, at) + 'Object.assign(window, { amountIn, parseAmountU, parseAmount, DRINKS });\n' + src.slice(at);
+      const hooked = src.slice(0, at) + 'Object.assign(window, { amountIn, parseAmountU, DRINKS });\n' + src.slice(at);
       await ctx.route('**/index.html', route => route.fulfill({ status: 200, contentType: 'text/html', body: hooked }));
       const pg = await ctx.newPage(); pg.on('pageerror', e => errors.push(String(e)));
       await pg.goto(URL); await pg.waitForSelector('#sbPaste');
@@ -217,7 +221,7 @@ const dbRead = pg => pg.evaluate(() => new Promise((res, rej) => {
       const u = await pg.evaluate(() => [parseAmountU('2 cups'), parseAmountU('2'), parseAmountU('1.5k'), parseAmountU('2 bananas')]);
       ok(u[0].n === 2 && u[0].unit === 'cup' && u[1].n === 2 && u[1].unit === null && u[2].n === 1500 && u[2].unit === 'k' && isNaN(u[3].n),
         'parseAmountU gives the number and the unit typed (null when none): ' + JSON.stringify(u));
-      ok(await pg.evaluate(() => parseAmount('2 cups') === 2 && parseAmount('16 oz') === 16 && parseAmount('1.5k') === 1500), 'parseAmount still reads "2 cups", "16 oz", "1.5k" as before');
+      ok(await pg.evaluate(() => parseAmountU('2 cups').n === 2 && parseAmountU('16 oz').n === 16 && parseAmountU('1.5k').n === 1500), 'parseAmountU reads "2 cups", "16 oz", "1.5k" as before');
       const cola = await pg.evaluate(() => DRINKS.find(d => /cola/i.test(d.name)));
       ok(cola && cola.kcal === 140 && cola.sugar === 39 && cola.carbs === 39, 'built-in cola matches a Coca-Cola can: 140 cal, 39 g sugar (got ' + (cola && cola.kcal) + ')');
       await ctx.close();

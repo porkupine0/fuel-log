@@ -74,9 +74,9 @@ const MEAL = { title: 'Lunch', description: 'x', confidence: 'medium', note: '',
       ok(!ov.overlap, 'toast stays clear of the sheet title ' + JSON.stringify(ov));
       const tt = await page.evaluate(() => { const t = document.getElementById('toast'), a = t.getBoundingClientRect(), x = document.getElementById('sh-close'), c = x.getBoundingClientRect(),
           sp = t.querySelector('span'), lh = parseFloat(getComputedStyle(sp).lineHeight) || parseFloat(getComputedStyle(sp).fontSize) * 1.3, cs = getComputedStyle(t);
-        return { lines: Math.round(sp.getBoundingClientRect().height / lh), radius: parseFloat(cs.borderTopLeftRadius), fs: parseFloat(getComputedStyle(document.documentElement).fontSize),
+        return { cut: sp.scrollHeight > sp.clientHeight + 1, lines: Math.round(sp.getBoundingClientRect().height / lh), radius: parseFloat(cs.borderTopLeftRadius), fs: parseFloat(getComputedStyle(document.documentElement).fontSize),
           left: a.left, right: a.right, h: a.height, w: innerWidth, xOver: a.bottom > c.top && a.top < c.bottom && a.right > c.left && a.left < c.right }; });
-      ok(tt.lines <= 2, 'toast text is at most 2 lines: ' + JSON.stringify(tt));
+      ok(tt.lines >= 1 && !tt.cut, 'toast text is shown in full, with no line limit: ' + JSON.stringify(tt));
       ok(tt.lines < 2 || tt.radius <= tt.fs * 1.5, 'toast is a rounded box, not a big circle, when it has several lines: ' + JSON.stringify(tt));
       ok(!tt.xOver && tt.left >= 0 && tt.right <= tt.w, 'toast is on screen and clear of the sheet close button');
       await shot(`toast-${width}`);

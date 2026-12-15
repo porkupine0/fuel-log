@@ -347,6 +347,8 @@ input[type=date]::-webkit-date-and-time-value,input[type=time]::-webkit-date-and
 .fld input.bad{border-color:var(--warn)} .ferr{color:var(--warn);font-size:.8rem;font-weight:600;grid-column:1/-1}
 .fld input:focus,.fld textarea:focus,.fld select:focus{border-color:var(--ink);outline:none}
 .fld .u{font-weight:600;color:var(--muted);white-space:nowrap}
+.fld .logs{font-weight:700;color:var(--ink);font-size:.7647rem}
+.fld .logs[hidden]{display:none}
 .toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0}
 .toggle .tl2{font-weight:700;min-width:0}
 .toggle .ts{display:block;font-size:.7647rem;color:var(--muted);font-weight:400}
@@ -408,6 +410,7 @@ details.more[open] summary{margin-bottom:10px}
 .danger{color:var(--warn);border-color:var(--warn)}
 .efields{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:8px}
 .efields .wide{grid-column:1 / -1}
+.efields .fld:not(.wide)>input{margin-top:auto}
 .addrow{display:flex;gap:8px}
 .addrow input{flex:1;min-width:0;border:2px solid var(--line);border-radius:10px;padding:10px;background:var(--paper);color:var(--ink);font-size:.9412rem}
 .addrow button{flex:none}
@@ -454,11 +457,11 @@ details.more[open] summary{margin-bottom:10px}
   max-width:calc(100% - 32px);
   box-shadow:0 8px 24px var(--shadow)
 }
-.toast span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;min-width:0}
+.toast span{overflow-wrap:anywhere;min-width:0;min-height:0;max-height:calc(50vh - 1.5rem);max-height:calc(50dvh - 1.5rem);overflow-y:auto;overscroll-behavior:contain;padding:.25rem 0}
 .toast.multi{border-radius:1rem}
 .toast button{background:var(--paper);color:var(--ink);border:0;border-radius:999px;padding:6px 14px;min-height:44px;min-width:44px;font-weight:800;flex:none}
 body.locked .toast{bottom:auto;top:calc(8px + env(safe-area-inset-top,0px))}
-body.locked .sh-panel{max-height:min(92%,calc(100% - 5.5rem - env(safe-area-inset-top,0px)))}
+body.locked .sh-panel{max-height:min(92%,calc(100% - max(5.5rem, var(--toast-h,0px) + 1rem) - env(safe-area-inset-top,0px)))}
 .updbar{position:fixed;left:50%;transform:translateX(-50%);top:calc(0.5rem + env(safe-area-inset-top,0px));z-index:25;display:flex;gap:0.75rem;align-items:center;
   background:var(--ink);color:var(--paper);border-radius:999px;padding:0.25rem 0.25rem 0.25rem 1.125rem;font-weight:600;width:max-content;
   max-width:calc(100% - 2rem);box-shadow:0 0.5rem 1.5rem var(--shadow)}
@@ -534,7 +537,6 @@ const num = v => { const n = Number(String(v == null ? '' : v).replace(/[^0-9.\-
 const OZ = 29.5735;
 const UFRAC = { '½': 1 / 2, '⅓': 1 / 3, '⅔': 2 / 3, '¼': 1 / 4, '¾': 3 / 4, '⅕': 1 / 5, '⅖': 2 / 5, '⅗': 3 / 5, '⅘': 4 / 5,
   '⅙': 1 / 6, '⅚': 5 / 6, '⅐': 1 / 7, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8, '⅑': 1 / 9, '⅒': 1 / 10 };
-const UNIT_RE = /([\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒.]) ?(?:fl\.? ?oz|mg|kcal|cals?|g|oz|ml|l|x|×|cups?|tbsp|tsp|servings?|pieces?|slices?|scoops?)\.?$/i;
 const amtText = text => String(text == null ? '' : text).replace(/[⁄∕]/g, '/').replace(/[\s ]+/g, ' ').replace(/(\d) ?\/ ?(\d)/g, '$1/$2').trim();
 // the number part alone: "2", "1,5", "2,500", "1/2", "1 1/2", "½", "1½"
 function amtNum(s){
@@ -545,17 +547,10 @@ function amtNum(s){
   else if (/^(\d+[.,]?\d*|[.,]\d+)$/.test(s)) n = +s.replace(',', '.');
   return isFinite(n) && n >= 0 ? n : NaN;
 }
-// The plain number, ignoring any known unit after it. Only for boxes that can't be misread that way; boxes with a unit use amountIn.
-function parseAmount(text){
-  let s = amtText(text), mult = 1;
-  // only known units are dropped ("2 cups", "20g", "16 fl oz"); a trailing k means thousands ("1.5k" = 1,500); any other word makes it unreadable
-  if (/[\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒] ?[kK]$/.test(s)){ s = s.replace(/ ?[kK]$/, ''); mult = 1000; }
-  else s = s.replace(UNIT_RE, '$1').trim();
-  return amtNum(s) * mult;
-}
 // Unit words people type after a number, by family. "oz" alone counts as fluid ounces in a drink box.
 const UNIT_WORDS = [['floz', /^(fl\.? ?oz|fluid ounces?)$/], ['oz', /^(oz|ounces?)$/], ['ml', /^(ml|millilit(er|re)s?)$/], ['l', /^(l|lit(er|re)s?)$/],
   ['cup', /^(cups?|c)$/], ['tbsp', /^(tbsp|tablespoons?)$/], ['tsp', /^(tsp|teaspoons?)$/], ['g', /^(g|grams?)$/], ['kg', /^(kg|kilos?|kilograms?)$/],
+  ['gal', /^(gal|gals|gallons?)$/], ['qt', /^(qts?|quarts?)$/], ['pt', /^(pts?|pints?)$/],
   ['lb', /^(lbs?|pounds?)$/], ['mg', /^(mg|milligrams?)$/], ['kcal', /^(kcal|cals?|calories)$/], ['k', /^k$/], ['h', /^(h|hrs?|hours?)$/],
   ['count', /^(x|×|servings?|pieces?|slices?|scoops?)$/], ['cm', /^cm$/], ['ft', /^(ft|feet|foot)$/], ['in', /^(in|inch|inches)$/], ['yr', /^(yrs?|years?)$/]];
 // Reads a number and the unit typed after it: "2 cups" → { n: 2, unit: 'cup' }, "2" → { n: 2, unit: null }, "1.5k" → { n: 1500, unit: 'k' }.
@@ -568,7 +563,7 @@ function parseAmountU(text){
   return { n: amtNum(m[1].trim()) * (f[0] === 'k' ? 1000 : 1), unit: f[0] };
 }
 // ml in one of each volume unit people type
-const VOL_ML = { ml: 1, l: 1000, oz: OZ, floz: OZ, cup: 236.588, tbsp: 14.787, tsp: 4.929 };
+const VOL_ML = { ml: 1, l: 1000, oz: OZ, floz: OZ, cup: 236.588, tbsp: 14.787, tsp: 4.929, gal: 3785.41, qt: 946.353, pt: 473.176 };
 const WEIGHT_U = ['g', 'kg', 'lb', 'mg'];
 // Reads a typed amount for one kind of box and returns { n } or { n: NaN, err } with a message to show.
 // kcal: calories ("250", "250 cal", "1.5k"); g, mg: that unit only; count: servings ("2", "2 servings", "2x"); h: hours;
@@ -592,8 +587,10 @@ function amountIn(text, kind, bare){
 }
 // a drink under 10 ml is a slip, not a drink: in the ml setting "0.5" is half a liter typed without the L
 function tinyMl(raw, ml){
-  if (!(ml > 0) || Math.round(ml) >= 10) return '';
+  if (!(ml > 0)) return '';
   const s = String(raw == null ? '' : raw).trim().slice(0, 12);
+  if (S.settings.unit === 'oz' && ml < 2 * OZ && parseAmountU(s).unit === null) return `${s} oz? Type '16 oz' or '0.5 L'.`;
+  if (Math.round(ml) >= 10) return '';
   return S.settings.unit === 'ml' && parseAmountU(s).unit === null ? `That's ${s} ml, less than a sip. For liters, type ${s} L.` :
     "That's less than 10 ml. Check the amount.";
 }
@@ -823,14 +820,20 @@ async function loadAll(){
 // of their day. Nothing is dropped: a bad day is deleted only after its entries are saved under the real one.
 async function repairDays(bad){
   const touched = new Set(), num = t => typeof t === 'string' && t.trim() ? Number(t) : t;
+  const strId = e => typeof e.id === 'number' && Number.isFinite(e.id) ? (e.id = String(e.id), true) : false;
   for (const [, v] of bad) for (const e of v.entries){
     if (!e || typeof e !== 'object') continue;
+    strId(e);
     e.t = num(e.t);
     const date = dayForT(e.t);
     if (!goodT(e.t)) e.t = noonOf(date);
     dayOf(date).entries.push(e); touched.add(date);
   }
-  for (const [date, d] of S.days) for (const e of d.entries) if (e && typeof e === 'object' && !goodT(e.t)){ e.t = num(e.t); if (!goodT(e.t)) e.t = noonOf(date); touched.add(date); }
+  for (const [date, d] of S.days) for (const e of d.entries){
+    if (!e || typeof e !== 'object') continue;
+    if (strId(e)) touched.add(date);
+    if (!goodT(e.t)){ e.t = num(e.t); if (!goodT(e.t)) e.t = noonOf(date); touched.add(date); }
+  }
   if (!touched.size && !bad.length) return;
   const saved = await Promise.all([...touched].map(date => { S.days.get(date).entries.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0)); return saveDay(date); }));
   if (saved.every(Boolean)) for (const [k] of bad) await idbDel('days', k);
@@ -918,7 +921,7 @@ function afterCutoff(t){
 // ===================================================================
 // ===== checking restored and stored data. Odd values are fixed; good ones and unknown fields are kept as they were.
 // a number (or numeric string) from 0 up to a sane cap per item, for 1×; anything else is 0
-const NUM_MAX = { kcal: 50000, protein: 5000, carbs: 5000, fat: 5000, fiber: 5000, sugar: 5000, sodium: 100000, caffeine: 10000, ml: 20000, std: 100 };
+const NUM_MAX = { kcal: 10000, protein: 1000, carbs: 1000, fat: 1000, fiber: 500, sugar: 1000, sodium: 20000, caffeine: 2000, ml: 5000, std: 50 };
 const ITEM_NUM = [...NUTR, 'ml', 'std'];
 const toNum = v => { const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(x) ? x : 0; };
 const okNum = (k, v) => typeof v === 'number' && v >= 0 && v <= NUM_MAX[k];
@@ -926,7 +929,7 @@ const fixNum = (k, v) => okNum(k, v) ? v : Math.min(NUM_MAX[k], Math.max(0, toNu
 function normItem(it){
   const c = { ...it };
   for (const k of ITEM_NUM) if (k in c) c[k] = fixNum(k, c[k]);
-  if ('mult' in c && !(typeof c.mult === 'number' && c.mult > 0 && c.mult <= 100)){ const m = Math.min(100, toNum(c.mult)); if (m > 0) c.mult = m; else delete c.mult; }
+  if ('mult' in c && !(typeof c.mult === 'number' && c.mult > 0 && c.mult <= 10)){ const m = Math.min(10, toNum(c.mult)); if (m > 0) c.mult = m; else delete c.mult; }
   if (typeof c.name !== 'string') c.name = c.name == null ? 'Item' : String(c.name);
   if (c.portion != null && typeof c.portion !== 'string') c.portion = String(c.portion);
   return c;
@@ -1199,7 +1202,7 @@ function clip(v, n){
 function cleanItem(raw, exact){
   const it = raw && typeof raw === 'object' ? raw : {};
   const kind = ['food', 'drink', 'water'].includes(it.kind) ? it.kind : 'food';
-  const str = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n), nm = (v, n) => clip(v, n);
+  const nm = (v, n) => clip(v, n);
   const dt = kind === 'drink' ? (HYD[it.drink_type] != null ? it.drink_type : 'other') : kind === 'water' ? (it.drink_type === 'sparkling' ? 'sparkling' : 'water') : undefined;
   const alcohol = kind === 'drink' && (it.alcohol === true || HYD[dt] === 0);
   const o = { name: nm(it.name, 80) || 'Item', portion: nm(it.portion, 60), kind, ml: kind === 'food' ? 0 : Math.round(num(it.ml)), alcohol,
@@ -2221,9 +2224,10 @@ function helperCalc(h){
   const bmr = 10 * kg + 6.25 * cm - 5 * (+h.age || 0) + (h.sex === 'male' ? 5 : -161);
   const tbl = actTable(), tdee = bmr * (tbl.find(a => a[0] === h.activity) || tbl[2])[2];
   const kcal = Math.round((h.goal === 'cut' ? tdee * 0.8 : h.goal === 'build' ? tdee * 1.1 : tdee) / 10) * 10;
-  const lb = kg / 0.453592, protein = Math.round((h.goal === 'cut' ? 1 : 0.8) * lb), fat = Math.round(kcal * 0.25 / 9);
+  const refKg = cm > 100 ? Math.min(kg, 25 * (cm / 100) ** 2) : kg, refLb = refKg / 0.453592, capped = refKg < kg - 0.05;
+  const protein = Math.round((h.goal === 'cut' ? 1 : 0.8) * refLb), fat = Math.round(kcal * 0.25 / 9);
   const carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
-  return { bmr: Math.round(bmr), tdee: Math.round(tdee), kcal, protein, carbs, fat, ok: kg > 25 && cm > 100 && +h.age >= 14 };
+  return { bmr: Math.round(bmr), tdee: Math.round(tdee), kcal, protein, carbs, fat, refKg, refLb, capped, ok: kg > 25 && cm > 100 && +h.age >= 14 };
 }
 function helperPanel(){
   const h = S.settings.helper, r = helperCalc(h), sel = (id, opts, v) => `<select id="${id}" data-help="${id}">${opts.map(([k, l]) =>
@@ -2252,7 +2256,8 @@ function helperOut(r){
   if (!r.ok) return `<p class="note">Fill in your age, height and weight.</p>`;
   return `<p class="note num">You burn about ${fmt(r.tdee)} calories a day (${fmt(r.bmr)} at rest). Suggested: <b>${fmt(r.kcal)} cal</b>` +
     `, <b>${fmt(r.protein)} g protein</b>, <b>${fmt(r.carbs)} g carbs</b>, <b>${fmt(r.fat)} g fat</b>. Protein is ${S.settings.helper.goal === 'cut' ?
-    '1 g' : '0.8 g'} per pound of body weight; fat is a quarter of calories; carbs fill the rest.</p>
+    '1 g' : '0.8 g'} per pound of ${r.capped ? `${fmt(r.refLb)} lb (the weight at a BMI of 25 for your height, lower than yours)` : 'body weight'}; ` +
+    `fat is a quarter of calories; carbs fill the rest.</p>
     <button type="button" class="btn" data-act="useHelper" id="useHelper">Use these targets</button>`;
 }
 function remindPanel(){
@@ -2396,6 +2401,7 @@ function itemSub(it, x){
   return `${portion}${!same(it.mult, 1) ? ` × ${multLabel(it.mult)}` : ''} · P ${fmt1(x.protein)} · C ${fmt1(x.carbs)} · F ${fmt1(x.fat)}` +
     `${vol && !said ? ` · ${vol}` : ''}${x.caffeine ? ` · ${fmt(x.caffeine)} mg caffeine` : ''}${x.std ? ` · ${fmt1(x.std)} std` : ''}`;
 }
+function logsText(it, f){ const v = eff(it)[f]; return `Logs ${fmt1(v)} (at ${multLabel(it.mult)})`; }
 function itemRow(it, i, R){
   const x = eff(it), ex = S.settings.extras;
   const kindTag = it.kind === 'water' ? 'water' : it.kind === 'drink' ? (it.alcohol ? 'drink · alcohol' : 'drink') : '';
@@ -2419,8 +2425,9 @@ function itemRow(it, i, R){
       ${[['kcal', 'Calories'], ['protein', 'Protein (g)'], ['carbs', 'Carbs (g)'], ['fat', 'Fat (g)'], ...(ex ? [['fiber', 'Fiber (g)'],
         ['sugar', 'Sugar (g)'], ['sodium', 'Sodium (mg)']] : []), ...(S.settings.caffeine ? [['caffeine', 'Caffeine (mg)']] : []),
         ...(it.kind !== 'food' ? [['ml', 'Volume (ml)']] : [])]
-        .map(([f, l]) => `<label class="fld" for="f-${i}-${f}"><span>${l} for 1×</span><input id="f-${i}-${f}" data-i="${i}" data-f="${f}" ` +
-          `inputmode="decimal" autocomplete="off" value="${esc(it[f] || 0)}"></label>`).join('')}
+        .map(([f, l]) => `<label class="fld" for="f-${i}-${f}"><span>${l} per 1× (whole item)</span><input id="f-${i}-${f}" data-i="${i}" data-f="${f}" ` +
+          `inputmode="decimal" autocomplete="off" value="${esc(it[f] || 0)}"><span class="logs num" id="lg-${i}-${f}"${same(it.mult, 1) ? ' hidden' : ''}>` +
+          `${esc(logsText(it, f))}</span></label>`).join('')}
       <label class="check wide" for="f-${i}-rem"><input type="checkbox" id="f-${i}-rem" data-i="${i}" data-f="remember"${it.remember !== false ?
         ' checked' : ''}> Remember these numbers for ${esc(it.name)}</label>
     </div>` : ''}
@@ -2466,6 +2473,7 @@ function refreshEdit(){
     const x = eff(it), k = $('#ik-' + i), s = $('#is-' + i);
     if (k) k.textContent = fmt(x.kcal);
     if (s) s.textContent = itemSub(it, x);
+    document.querySelectorAll(`#sheet .logs[id^="lg-${i}-"]`).forEach(g => { g.hidden = same(it.mult, 1); g.textContent = logsText(it, g.id.slice(`lg-${i}-`.length)); });
   });
   const t = sumItems(d.items), tot = $('#ed-tot');
   if (tot) tot.innerHTML = `<b class="num">${fmt(t.kcal)} cal</b><span class="num">Protein ${fmt1(t.protein)} g · Carbs ${fmt1(t.carbs)} g · Fat ${fmt1(t.fat)} g</span>`;
@@ -3061,6 +3069,7 @@ function restoreText(text){
       if (!e || typeof e !== 'object' || Array.isArray(e)){ bad++; continue; }
       if (e.status) continue; // an unfinished read waiting in the queue: not part of the log
       const k = good ? d.date : dayForT(e.t), c = { ...e };
+      if (typeof c.id === 'number') c.id = Number.isFinite(c.id) ? String(c.id) : null;
       if (!Array.isArray(c.items)) c.items = [];
       if (c.id == null || c.id === ''){ // no id: a stable one from date + time + title, so restoring the same backup twice adds nothing new
         if (typeof c.t !== 'number' || !Number.isFinite(c.t)){ bad++; continue; }
@@ -3218,8 +3227,27 @@ function toast(msg, undo){
   el.hidden = false; S.undo = undo || null;
   const sp = el.firstElementChild, lh = parseFloat(getComputedStyle(sp).lineHeight) || parseFloat(getComputedStyle(sp).fontSize) * 1.3;
   el.classList.toggle('multi', sp.getBoundingClientRect().height > lh * 1.5);
+  document.documentElement.style.setProperty('--toast-h', Math.ceil(el.getBoundingClientRect().height) + 'px');
+  toastArm(toastMs(msg, undo));
+}
+// how long a toast stays: at least 3 seconds (6 with Undo), plus time to read each word, never more than 20 seconds
+function toastMs(msg, undo){
+  const words = String(msg == null ? '' : msg).trim().split(/\s+/).length;
+  return Math.min(20000, Math.max(undo ? 6000 : 3200, 2200 + words * 400));
+}
+function toastHide(){
   clearTimeout(toastT);
-  toastT = setTimeout(() => { el.hidden = true; S.undo = null; }, undo ? 6000 : msg.length > 70 ? 5500 : 3200);
+  $('#toast').hidden = true; S.undo = null;
+  document.documentElement.style.removeProperty('--toast-h');
+}
+// a toast under the pointer (on a phone, never) or holding keyboard focus stays up until it is let go
+function toastArm(ms){
+  clearTimeout(toastT);
+  toastT = setTimeout(() => {
+    const el = $('#toast');
+    if ((matchMedia('(hover: hover)').matches && el.matches(':hover')) || el.contains(document.activeElement)){ toastArm(1500); return; }
+    toastHide();
+  }, ms);
 }
 
 // ===================================================================
@@ -3237,9 +3265,9 @@ function sbFrac(n){
   if (Math.abs(f) < 0.02) return String(w);
   return fmt1(n);
 }
-const sbPortion = (p, n) => {
+const sbPortion = (p, n, addOn) => {
   const x = Math.round(n * 100) / 100, s = sbFrac(x);
-  return `${s} ${x > 1 ? 'servings' : 'serving'}${p.recipeServings ? ` (recipe makes ${sbFrac(p.recipeServings)})` : ''}`;
+  return `${s} ${x > 1 ? 'servings' : 'serving'}${p.recipeServings ? ` (recipe makes ${sbFrac(p.recipeServings)})` : ''}${addOn && p.addOnProtein > 0 ? ' + protein add-on' : ''}`;
 };
 // checks one payload; returns { p } (cleaned, unknown fields dropped) or { error: 'version' | 'bad' }
 function sbValidate(raw){
@@ -3275,7 +3303,7 @@ function sbItem(p, n, addOn, name){
   const r1 = v => Math.round(v), ps = p.perServing;
   return {
     name,
-    portion: sbPortion(p, n),
+    portion: sbPortion(p, n, addOn),
     kind: 'food',
     ml: 0,
     kcal: Math.round((ps.kcal + (addOn ? p.addOnProtein * 4 : 0)) * n),
@@ -4170,7 +4198,7 @@ document.addEventListener('click', ev => {
     case 'ibSignOut': if (fb) fb.au.signOut(fb.auth).then(() => toast('Signed out of the Supper Board inbox'), () => toast("Couldn't sign out. Try again.")); break;
     case 'sbDiscard': { const it = S.sbQ.shift(); if (it) onSupperBoardDiscarded(it.p.id, it.source); sbNext(); toast('Discarded', it ? () => sbUndo(it) : null); break; }
     case 'pasteRestore': { const t = ($('#pasteBox') || {}).value || S.pasteText; if (restoreText(t)){ S.pasteOpen = false; S.pasteText = ''; render(); } break; }
-    case 'undo': { const u = S.undo; S.undo = null; $('#toast').hidden = true; clearTimeout(toastT); if (u) u(); break; }
+    case 'undo': { const u = S.undo; toastHide(); if (u) u(); break; }
   }
 });
 document.addEventListener('input', ev => {

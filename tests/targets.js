@@ -31,7 +31,7 @@ const COST_LINE = 'about 2–3¢ a photo, about 1¢ a description';
     await waitForServer();
     browser = await chromium.launch();
     const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, render, helperCalc, parseAmount, PARTIAL_RE, COST, norm, saveSettings, saveMeta });\n' + src.slice(at);
+    const hooked = src.slice(0, at) + 'Object.assign(window, { S, render, helperCalc, parseAmountU, PARTIAL_RE, COST, norm, saveSettings, saveMeta });\n' + src.slice(at);
     const errors = [];
     let reply = null;
     const kvPut = (page, k, v) => page.evaluate(([k, v]) => new Promise(res => { const r = indexedDB.open('fuel-log'); r.onsuccess = () => { const t = r.result.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => { r.result.close(); res(); }; }; }), [k, v]);
@@ -124,7 +124,7 @@ const COST_LINE = 'about 2–3¢ a photo, about 1¢ a description';
       const partial = t => page.evaluate(t => PARTIAL_RE.test(t), t);
       ok(!await partial('2% milk') && !await partial('4% cottage cheese') && !await partial('0% greek yogurt') && !await partial('1% milk, a cup'), '"2% milk", "4% cottage cheese", "0% greek yogurt" are not partial portions');
       ok(await partial('50% of the pizza') && await partial('ate 25 % of it') && await partial('I ate half'), '"50% of the pizza" and "half" are partial');
-      const pa = t => page.evaluate(t => parseAmount(t), t);
+      const pa = t => page.evaluate(t => parseAmountU(t).n, t);
       ok(await pa('1 / 2') === 0.5 && await pa('1/2') === 0.5 && await pa('1 / 2 cup') === 0.5 && await pa('1 1 / 2') === 1.5 && await pa('3 /4 oz') === 0.75, '"1 / 2", "1 / 2 cup", "1 1 / 2", "3 /4 oz" read like the version without spaces');
       ok(Number.isNaN(await pa('1 / 0')) && Number.isNaN(await pa('1 / 2 / 3')), 'nonsense slashes are still unreadable');
       // through the describe flow: saved numbers apply to "2% milk" but not to "50% of the pizza"
