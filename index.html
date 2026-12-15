@@ -797,6 +797,8 @@ async function loadAll(){
   try { await repairDays(bad); } catch (e){}
   const kv = Object.fromEntries(await idbAll('kv'));
   if (kv.settings) S.settings = mergeSettings(kv.settings);
+  // a new install (no saved settings, nothing logged) starts with the Workout day card off; saved settings are never changed here
+  else if (!S.days.size){ S.settings.train.on = false; saveKV('settings', S.settings); }
   // a bad one-tap meal or remembered food (from an old restore) is repaired here and saved back, so Today and Settings keep working
   S.saved = normSavedList(kv.saved);
   if (Array.isArray(kv.saved) && JSON.stringify(S.saved) !== JSON.stringify(kv.saved)) saveKV('saved', S.saved);
@@ -813,6 +815,7 @@ async function loadAll(){
   S.meta = kv.meta && typeof kv.meta === 'object' ? kv.meta : {};
   S.apiKey = typeof kv.secret === 'string' ? kv.secret : '';
   S.sbImported = Array.isArray(kv.sbImported) ? kv.sbImported.filter(x => typeof x === 'string').slice(-500) : [];
+  S.sbQ = sbRestore(kv.sbPaste);
   S.inboxOn = kv.inboxOn === true;
   S.queue = (await idbAll('queue')).map(([, v]) => v).filter(Boolean).sort((a, b) => a.t - b.t);
 }
@@ -1353,7 +1356,27 @@ function entryTime(date, meal){
   const now = new Date();
   if (date === todayKey()) return now.getTime();
   const usual = String(meal && meal !== 'snack' && ((S.settings.remind || {}).meals || {})[meal] || ''), hm = usual.match(/^(\d{1,2}):(\d{2})$/);
-  const d = parseKey(date); d.setHours(hm ? +hm[1] : now.getHours(), hm ? +hm[2] : now.getMinutes(), 0, 0); return d.getTime();
+  const late = !hm && date === shiftKey(todayKey(), -1) && now.getHours() < 4; // just after midnight, last night's snack is late last night
+  const d = parseKey(date); d.setHours(hm ? +hm[1] : late ? 23 : now.getHours(), hm ? +hm[2] : late ? 59 : now.getMinutes(), 0, 0); return d.getTime();
+}
+// the time a new entry moves to when you pick its meal: the meal's usual time on an earlier day (or earlier today), else entryTime's
+function mealClock(date, meal){
+  const usual = meal === 'snack' ? '' : ((S.settings.remind || {}).meals || {})[meal], now = hhmm(entryTime(date));
+  return usual && (date !== todayKey() || usual <= now) ? usual : now;
+}
+// from midnight to 4 AM on Today, what you log is often last night's: the photo, describe and numbers sheets offer Today or Yesterday,
+// starting on Yesterday's dinner
+const lateNight = () => S.date === todayKey() && new Date().getHours() < 4;
+function lateStart(R){
+  if (!lateNight()) return R;
+  return Object.assign(R, { late: true, date: shiftKey(todayKey(), -1), meal: 'dinner' });
+}
+function dayChips(R){
+  if (!R.late) return '';
+  const t = todayKey(), day = isKey(R.date) ? R.date : t;
+  return `<div class="chips" role="group" aria-label="Which day">${[[t, 'Today', 'today'], [shiftKey(t, -1), 'Yesterday', 'yday']].map(([k, l, id]) =>
+    `<button type="button" class="chip" data-act="lateDay" data-v="${k}" aria-pressed="${day === k}" id="ld-${id}">${l}</button>`).join('')}</div>
+    <p class="note" id="ld-note">This one goes on <b>${esc(dayWord(day))}</b>.</p>`;
 }
 // resolves to the new entry's id once the entry and its photo or text are stored (null if they couldn't be)
 async function queueRead({ kind, mode, blob, text, caption, date, t, meal, err }){
@@ -1519,16 +1542,19 @@ function addDrink(d){
   for (const k of NUTR) it[k] = d[k] || 0;
   addEntry(date, makeEntry(date, 'drink', [it], { title: d.name, src: 'quick', exact: false, reviewed: true }));
 }
+// on Today it's now, by the clock; on an earlier day it keeps its meal (else the clock's) at that meal's usual time
 function copyEntryTo(date, src, meal){
+  const m = src.type !== 'meal' ? '' : meal || (date !== todayKey() && MEALS.some(([k]) => k === src.meal) ? src.meal : '') || mealFor(new Date());
   const e = makeEntry(date, src.type, clone(src.items), {
     title: src.title,
     desc: src.desc || '',
     caption: src.caption || '',
     src: src.src === 'label' || src.src === 'manual' ? src.src : 'recent',
     exact: !!src.exact,
-    reviewed: true
+    reviewed: true,
+    meal: m
   });
-  if (src.type === 'meal') e.meal = meal || mealFor(new Date(e.t));
+  if (!m) delete e.meal;
   return e;
 }
 function keepAsSaved(e){
@@ -2589,7 +2615,7 @@ function describeSheet(R){
       ${m.drink ? `<label class="fld" for="mn-amt"><span>How much?</span><span class="in"><input id="mn-amt" data-mf="amt" inputmode="decimal" autocomplete="off" ` +
         `value="${esc(m.amt || '')}" aria-describedby="mn-amtnote"><span class="u">${esc(S.settings.unit)}</span></span></label>
       <p class="note" id="mn-amtnote">A plain number is ${esc(S.settings.unit)}. You can also type 500 ml, 1 L, 16 oz or 2 cups. It counts toward your water.</p>` : ''}`}
-      ${m.drink && !R.sb ? '' : `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
+      ${dayChips(R)}${m.drink && !R.sb ? '' : `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
         `<button type="button" class="chip" data-act="manualMeal" data-v="${k}" aria-pressed="${R.meal === k}" ` +
         `id="mm-${k}">${l}</button>`).join('')}</div>`}
       ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
@@ -2602,6 +2628,8 @@ function describeSheet(R){
       `placeholder="e.g. Two scrambled eggs, wheat toast with butter, and a large black coffee" data-autofocus>${esc(R.text)}</textarea></label>
     <p class="note">Include sizes when you know them, like “12 oz steak” or “half a plate of pasta”.${navigator.onLine === false ?
       " You're offline, so it'll be read when you're back online." : ''}</p>
+    ${R.late ? `${dayChips(R)}<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
+      `<button type="button" class="chip" data-act="manualMeal" data-v="${k}" aria-pressed="${R.meal === k}" id="mm-${k}">${l}</button>`).join('')}</div>` : ''}
     ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}${swapNote(R)}
     <button type="button" class="primary" data-act="readText" id="ds-read">${navigator.onLine === false || S.settings.quick ? 'Add it' : 'Read it'}</button>
     <button type="button" class="linkish" data-act="manualMode" id="ds-manual">Enter the numbers myself</button>`;
@@ -2926,7 +2954,9 @@ async function askAboutPhoto(file){
   const text = S.caption.trim(), date = S.date;
   S.caption = ''; const ci = $('#caption'); if (ci){ ci.value = ''; if (document.activeElement === ci) ci.blur(); }
   if (S.sheet) closeSheet();
-  openSheet({ kind: 'photo', blob, url: URL.createObjectURL(blob), text, amount: '', meal: mealFor(new Date()), time: hhmm(entryTime(date)), timeSet: false, date });
+  const R = lateStart({ kind: 'photo', blob, url: URL.createObjectURL(blob), text, amount: '', meal: mealFor(new Date()), timeSet: false, date });
+  R.time = R.late ? mealClock(R.date, R.meal) : hhmm(entryTime(date));
+  openSheet(R);
 }
 function photoSheet(R){
   const later = !S.apiKey || navigator.onLine === false || S.settings.quick;
@@ -2937,7 +2967,7 @@ function photoSheet(R){
     <div class="fld"><span>How much of it did you eat?</span><div class="chips" role="group" aria-label="How much of it did you ` +
       `eat">${AMOUNTS.map(([k, l]) => `<button type="button" class="chip" data-act="phAmount" data-v="${k}" aria-pressed="${R.amount === k}" ` +
       `id="pa-${k}">${l}</button>`).join('')}</div></div>
-    <div class="fld"><span>Which meal?</span><div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
+    ${dayChips(R)}<div class="fld"><span>Which meal?</span><div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
       `<button type="button" class="chip" data-act="phMeal" data-v="${k}" aria-pressed="${R.meal === k}" ` +
       `id="pm-${k}">${l}</button>`).join('')}</div></div>
     <label class="fld" for="ph-time"><span>Time</span><input id="ph-time" type="time" data-bind="time" value="${esc(R.time)}"></label>
@@ -3282,7 +3312,7 @@ function queueSupperBoard(payloads, source, opts){
   const at = source === 'paste' ? S.sbQ.findIndex(q => q.later && q.source === 'paste') : -1;
   if (at >= 0 && !(S.sheet && S.sheet.kind === 'sb')) S.sbQ.splice(at, 0, ...fresh); else S.sbQ.push(...fresh);
   if (again.length){ S.sbQ = S.sbQ.filter(q => !again.includes(q)); again.forEach(q => { delete q.later; }); S.sbQ.unshift(...again); }
-  if (out.queued) S.sbHide = false;
+  if (out.queued){ S.sbHide = false; sbStore(); }
   if (out.queued){ if ((!opts || opts.open !== false) && (!S.sheet || S.sheet.kind === 'sbPaste')) sbReview(); else render(); }
   return out;
 }
@@ -3334,14 +3364,30 @@ function sbReview(){
   openSheet({ kind: 'sb', item: it, p: it.p, source: it.source, name: it.p.name, meal: it.p.meal, servings: String(it.p.servingsEaten), addOn: false, day: sbDate(it.p), error: '' });
 }
 // move on after one is dealt with
-function sbNext(){ if (S.sbQ.length && !S.sbQ[0].later) sbReview(); else if (S.sheet) closeSheet(); }
+function sbNext(){ sbStore(); if (S.sbQ.length && !S.sbQ[0].later) sbReview(); else if (S.sheet) closeSheet(); }
 // a meal stays in the queue while you work on it (estimate, numbers by hand) and leaves only once its entry is in the log
-function sbDone(id){ S.sbQ = S.sbQ.filter(q => q.p.id !== id); }
+function sbDone(id){ S.sbQ = S.sbQ.filter(q => q.p.id !== id); sbStore(); }
+// pasted meals waiting for review exist nowhere else, so they're kept on this phone (kv sbPaste) until added or discarded.
+// Inbox meals stay in the inbox and aren't kept here.
+let sbKept = '[]';
+function sbStore(){
+  const v = S.sbQ.filter(q => q.source === 'paste').slice(0, 20).map(q => ({ p: q.p })), j = JSON.stringify(v);
+  if (j !== sbKept){ sbKept = j; saveKV('sbPaste', v); }
+}
+function sbRestore(list){
+  const out = [];
+  for (const x of Array.isArray(list) ? list.slice(0, 20) : []){
+    const r = sbValidate(x && x.p);
+    if (!r.error && !sbSeen(r.p.id) && !out.some(q => q.p.id === r.p.id)) out.push({ p: r.p, source: 'paste', later: true });
+  }
+  sbKept = JSON.stringify(out.map(q => ({ p: q.p })));
+  return out;
+}
 // Undo of an added meal: it can come back. An inbox meal returns to the inbox; a pasted one exists nowhere else, so it waits here again.
 function sbUndo(it){
   sbUnmark(it.p.id);
   if (it.source === 'inbox'){ ibUndo(it.p.id); return; }
-  if (!S.sbQ.some(q => q.p.id === it.p.id)){ it.later = true; S.sbQ.push(it); S.sbHide = false; render(); }
+  if (!S.sbQ.some(q => q.p.id === it.p.id)){ it.later = true; S.sbQ.push(it); S.sbHide = false; sbStore(); render(); }
 }
 // "Not now": a pasted meal exists nowhere else, so it stays in the queue (at the back, for this session) and the Today banner offers it again.
 // An inbox meal is still in the inbox, so it just leaves the queue and comes back on the next inbox check.
@@ -3718,7 +3764,10 @@ document.addEventListener('click', ev => {
       toast(add.length ? `Added ${plural(add.length, 'food')} to One tap` : 'Your standard foods are already in One tap');
       break;
     }
-    case 'addSaved': { const m = S.saved.find(x => x.id === b.dataset.id); if (m){ const e = copyEntryTo(S.date, { ...m, src: 'saved' }); e.src = 'saved'; addEntry(S.date, e); } break; }
+    case 'addSaved': {
+      const m = S.saved.find(x => x.id === b.dataset.id); if (!m) break;
+      const from = m.from && findEntry(m.from), e = copyEntryTo(S.date, { ...m, meal: from ? from.e.meal : '', src: 'saved' }); e.src = 'saved'; addEntry(S.date, e); break;
+    }
     case 'addRecent': { const f = findEntry(b.dataset.id); if (f) addEntry(S.date, copyEntryTo(S.date, f.e)); break; }
     case 'repeat': {
       const slot = b.dataset.v, y = shiftKey(S.date, -1), list = entriesOf(y).filter(e => e.type === 'meal' && e.meal === slot && !e.status && e.items.length);
@@ -3727,15 +3776,20 @@ document.addEventListener('click', ev => {
       toast(`Added yesterday's ${MEAL_NAME[slot].toLowerCase()}`, () => added.forEach(e => removeEntry(e.id)));
       break;
     }
-    case 'describe': openSheet({ kind: 'describe', mode: S.apiKey ? 'ai' : 'manual', text: '', error: '', meal: mealFor(new Date()), manual: {} }); break;
+    case 'describe': openSheet(lateStart({ kind: 'describe', mode: S.apiKey ? 'ai' : 'manual', text: '', error: '', meal: mealFor(new Date()), manual: {} })); break;
     case 'manualMode': R.mode = 'manual'; R.error = ''; renderSheet(true); break;
     case 'aiMode': R.mode = 'ai'; R.error = ''; renderSheet(true); break;
-    case 'manualMeal': R.meal = b.dataset.v; renderSheet(); break;
+    case 'manualMeal': R.meal = b.dataset.v; R.mealSet = true; renderSheet(); break;
+    case 'lateDay':
+      R.date = b.dataset.v;
+      if (!R.mealSet) R.meal = R.date === todayKey() ? mealFor(new Date()) : 'dinner';
+      if (R.kind === 'photo' && !R.timeSet) R.time = mealClock(R.date, R.meal);
+      renderSheet(); break;
     case 'manualDrink': R.manual.drink = !R.manual.drink; renderSheet(); break;
     case 'readText': {
       const text = (R.text || '').trim();
       if (!text){ R.error = 'Type what you ate or drank first.'; renderSheet(); break; }
-      const at = { date: R.date, t: R.t, meal: R.replaces ? R.meal : '' }, old = R.replaces;
+      const at = R.late ? { date: R.date, t: entryTime(R.date, R.meal), meal: R.meal } : { date: R.date, t: R.t, meal: R.replaces ? R.meal : '' }, old = R.replaces;
       if (navigator.onLine === false || st.quick){
         closeSheet();
         queueRead({ kind: 'text', mode: 'meal', text, caption: '', ...at }).then(id => { if (id && old) takeOut(old); });
@@ -3843,12 +3897,9 @@ document.addEventListener('click', ev => {
     // a photo you already took
     case 'phAmount': R.amount = R.amount === b.dataset.v ? '' : b.dataset.v; renderSheet(); break;
     case 'phMeal': {
-      R.meal = b.dataset.v;
+      R.meal = b.dataset.v; R.mealSet = true;
       // a meal from earlier: move the time to that meal's usual time, unless the time was set by hand
-      if (!R.timeSet){
-        const usual = R.meal === 'snack' ? '' : st.remind.meals[R.meal], now = hhmm(entryTime(R.date));
-        R.time = usual && (R.date !== todayKey() || usual <= now) ? usual : now;
-      }
+      if (!R.timeSet) R.time = mealClock(R.date, R.meal);
       renderSheet(); break;
     }
     case 'phAdd': case 'phLabel': {
@@ -3891,7 +3942,10 @@ document.addEventListener('click', ev => {
       renderSheet();
       setTimeout(() => { const n = $(`#f-${R.editing}-name`); if (n){ n.focus(); n.select(); } }, 30);
       break;
-    case 'meal': R.draft.meal = b.dataset.v; renderSheet(); break;
+    case 'meal':
+      R.draft.meal = b.dataset.v;
+      if (R.isNew && !R.timeSet && isKey(R.date) && R.date < todayKey()) R.time = mealClock(R.date, R.draft.meal);
+      renderSheet(); break;
     case 'fixIt': {
       const words = (R.fix || '').trim();
       if (!words || R.busy) break;
@@ -4148,7 +4202,7 @@ document.addEventListener('input', ev => {
     return;
   }
   if (!R) return;
-  if (t.dataset.bind && R.kind === 'photo' && t.dataset.bind === 'time') R.timeSet = true;
+  if (t.dataset.bind === 'time' && (R.kind === 'photo' || R.kind === 'edit')) R.timeSet = true;
   if (t.dataset.bind){ if (R.kind === 'edit' && ['title', 'caption'].includes(t.dataset.bind)) R.draft[t.dataset.bind] = t.type === 'checkbox' ?
     t.checked : t.value;
   else R[t.dataset.bind] = t.type === 'checkbox' ? t.checked : t.value;
