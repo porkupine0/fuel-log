@@ -15,6 +15,7 @@ README.md says what the app does. docs/NIGHTLY.md is the improvement loop's road
 - The log lives only on the phone (IndexedDB). Never lose or rewrite a user's entries. New saved fields are optional and old data/backups must still load; restore merges, never replaces.
 - Backups never include Firebase sign-in; the API key only when the user chooses.
 - Bump the cache name in sw.js (fuellog-shell-vN) when sw.js or its cached file list changes. The page itself is network-first.
+- Never remove an entry, queued photo or waiting Supper Board meal until its replacement is saved.
 - Escape all user and Claude text with esc() before putting it in HTML.
 - Events: data-act buttons handled in the one delegated click switch.
 - Supper Board payloads follow docs/fuel-log-handoff.md exactly.
