@@ -1,0 +1,236 @@
+// Real-day bug hunt: entries on an earlier day get their meal's usual time, water amounts read the way they were typed, tiny or
+// unit-less amounts in the ml setting are questioned, CSV grams keep a decimal, and closing, stopping, discarding or removing has Undo.
+// Run from the repo root:  NODE_PATH=$(npm root -g) node tests/hunt.js     (Claude is mocked; nothing leaves the machine)
+const { chromium } = require('playwright');
+const { spawn } = require('child_process');
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+
+const ROOT = path.resolve(__dirname, '..');
+const PORT = 11700 + Math.floor(Math.random() * 400);
+const URL0 = `http://127.0.0.1:${PORT}/index.html`;
+const pad = n => String(n).padStart(2, '0');
+const keyOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
+const AT = new Date(2026, 11, 15, 8, 10), TODAY = keyOf(AT), YDAY = keyOf(new Date(2026, 11, 14, 12)), PLAN = keyOf(new Date(2026, 11, 13, 12));
+// a 1x1 JPEG
+const JPG = Buffer.from('/9j/4AAQSkZJRgABAQEASABIAAD/2wBDAP//////////////////////////////////////////////////////////////////////////////////////' +
+  '2wBDAf//////////////////////////////////////////////////////////////////////////////////////wAARCAABAAEDASIAAhEBAxEB/8QAFQABAQAAAAAAAAAAAAAAAAAAAAP/' +
+  'xAAUEAEAAAAAAAAAAAAAAAAAAAAA/8QAFAEBAAAAAAAAAAAAAAAAAAAAAP/EABQRAQAAAAAAAAAAAAAAAAAAAAD/2gAMAwEAAhEDEQA/AKAA/9k=', 'base64');
+
+let failed = 0;
+const ok = (cond, msg) => { if (cond) console.log('  ok   ' + msg); else { failed++; console.log('  FAIL ' + msg); } };
+async function waitForServer(){
+  for (let i = 0; i < 50; i++){ try { const r = await fetch(URL0); if (r.ok) return; } catch (e){} await new Promise(r => setTimeout(r, 100)); }
+  throw new Error('server did not start');
+}
+let nextId = 0;
+const payload = o => ({ v: 1, id: `00000000-0000-4000-8000-${String(++nextId).padStart(12, '0')}`, sentAt: new Date().toISOString(), date: PLAN, meal: 'dinner',
+  name: 'Chili', recipeId: 'r-chili', servingsEaten: 1, recipeServings: 8, perServing: { kcal: 460, protein: 30, carbs: 40, fat: 20 }, ingredients: null, ...o });
+const sbText = p => `Supper Board → Fuel Log: ${p.servingsEaten} servings of ${p.name} (${p.meal})\nSBFL1:${JSON.stringify(p)}`;
+const item = o => ({ name: 'Chili', portion: '1 bowl', kind: 'food', drink_type: 'none', ml: 0, alcohol: false, std_drinks: 0, caffeine_mg: 0, kcal: 300, protein: 20,
+  carbs: 30, fat: 10, fiber: 1, sugar: 1, sodium_mg: 50, ...o });
+const MEAL = { title: 'Chili', description: 'x', confidence: 'medium', note: '', items: [item()] };
+
+const dbEntries = pg => pg.evaluate(() => new Promise(res => {
+  const r = indexedDB.open('fuel-log');
+  r.onsuccess = () => { const db = r.result, out = []; const t = db.transaction(['days']);
+    t.objectStore('days').getAll().onsuccess = ev => { ev.target.result.forEach(d => d.entries.forEach(e => out.push({ ...e, day: d.date }))); };
+    t.oncomplete = () => { db.close(); res(out); }; };
+}));
+const kvGet = (pg, k) => pg.evaluate(k => new Promise(res => { const r = indexedDB.open('fuel-log'); r.onsuccess = () => {
+  const q = r.result.transaction('kv').objectStore('kv').get(k); q.onsuccess = () => { r.result.close(); res(q.result); }; }; }), k);
+const kvPut = (pg, o) => pg.evaluate(o => new Promise(res => { const r = indexedDB.open('fuel-log'); r.onsuccess = () => { const t = r.result.transaction('kv', 'readwrite');
+  for (const [k, v] of Object.entries(o)) t.objectStore('kv').put(v, k); t.oncomplete = () => { r.result.close(); res(); }; }; }), o);
+const hm = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.getMinutes())}`; };
+
+(async () => {
+  const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1', '--directory', ROOT], { stdio: 'ignore' });
+  let browser;
+  try {
+    await waitForServer();
+    browser = await chromium.launch();
+    const errors = [];
+    const open = async (opts = {}) => {
+      const ctx = await browser.newContext({ viewport: { width: opts.width || 390, height: 844 }, serviceWorkers: 'block', acceptDownloads: true });
+      await ctx.route(/gstatic\.com\/firebasejs\//, r => r.abort());
+      await ctx.route('https://api.anthropic.com/**', async r => {
+        if (opts.hold) return opts.hold(r);
+        r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'x',
+          stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text: JSON.stringify(MEAL) }], usage: { input_tokens: 1, output_tokens: 1 } }) });
+      });
+      const pg = await ctx.newPage();
+      pg.on('pageerror', e => errors.push(String(e)));
+      await pg.clock.install({ time: AT });
+      await pg.goto(URL0); await pg.waitForSelector('#sbPaste');
+      const kv = { ...(opts.key ? { secret: 'sk-test' } : {}), ...(opts.kv || {}) };
+      if (opts.key || opts.settings) kv.settings = { quick: false, ...(opts.settings || {}) };
+      if (Object.keys(kv).length){ await kvPut(pg, kv); await pg.reload(); await pg.waitForSelector('#sbPaste'); }
+      return { ctx, pg };
+    };
+    const gone = pg => pg.waitForSelector('#sheet', { state: 'hidden' });
+    const toastText = async pg => (await pg.textContent('#toast')) || '';
+    const undo = async pg => { await pg.click('#toast-undo'); await pg.waitForTimeout(300); };
+    const paste = async (pg, p) => { await pg.click('#sbPaste'); await pg.waitForSelector('#sb-text'); await pg.fill('#sb-text', sbText(p)); await pg.click('#sb-read'); };
+    const section = async (name, fn) => { console.log(name); try { await fn(); } catch (e){ failed++; console.log('  FAIL (exception) ' + String(e && e.message || e).split('\n')[0]); } };
+
+    await section('A meal logged on an earlier day gets that meal\'s usual time, not the clock time', async () => {
+      const { ctx, pg } = await open({ key: true });
+      await pg.click('#prevDay'); await pg.click('#describe'); await pg.click('#ds-manual'); await pg.waitForSelector('#mn-name');
+      await pg.fill('#mn-name', 'Pizza'); await pg.fill('#mn-kcal', '600'); await pg.click('#mm-dinner'); await pg.click('#mn-add'); await gone(pg); await pg.waitForTimeout(300);
+      let e = (await dbEntries(pg)).find(x => x.title === 'Pizza');
+      ok(e && e.day === YDAY && hm(e.t) === '18:30', `yesterday's dinner typed at 8:10 AM is at 6:30 PM yesterday (${e && e.day} ${e && hm(e.t)})`);
+      await pg.click('#goToday');
+      await paste(pg, payload()); await pg.waitForSelector('#sb-add'); await pg.click('#sb-add'); await gone(pg); await pg.waitForTimeout(300);
+      e = (await dbEntries(pg)).find(x => x.src === 'supperboard');
+      ok(e && e.day === PLAN && hm(e.t) === '18:30', `a Supper Board dinner for an earlier plan day is at 6:30 PM (${e && e.day} ${e && hm(e.t)})`);
+      await paste(pg, payload({ name: 'Oats', meal: 'breakfast' })); await pg.waitForSelector('#sb-add'); await pg.click('#sbd-today'); await pg.click('#sb-add');
+      await gone(pg); await pg.waitForTimeout(300);
+      e = (await dbEntries(pg)).find(x => x.title === 'Oats');
+      ok(e && e.day === TODAY && hm(e.t) === '08:10', `today keeps the clock time (${e && e.day} ${e && hm(e.t)})`);
+      await paste(pg, payload({ name: 'Stew', perServing: null, ingredients: ['beef'] })); await pg.waitForSelector('#sb-est'); await pg.click('#sb-est');
+      await pg.waitForSelector('#saveEdit');
+      ok(await pg.inputValue('#ed-time') === '18:30' && await pg.inputValue('#ed-date') === PLAN, 'the Claude estimate for that plan day opens at 6:30 PM');
+      await ctx.close();
+    });
+
+    await section('Water reads the way it was typed or tapped', async () => {
+      const { ctx, pg } = await open();
+      await pg.click('#w-500'); await pg.waitForTimeout(300);
+      let e = await dbEntries(pg);
+      ok(e[0] && e[0].items[0].portion === '16.9 oz', `the 16.9 oz button logs "16.9 oz" (${e[0] && e[0].items[0].portion})`);
+      await pg.click('#w-other'); await pg.fill('#wo-amt', '12 oz'); await pg.click('#wo-add'); await gone(pg); await pg.waitForTimeout(300);
+      e = await dbEntries(pg);
+      ok(e.some(x => x.items[0].portion === '12 oz'), '12 oz still reads "12 oz"');
+      ok((await pg.textContent('main')).includes('16.9 oz'), 'Today shows 16.9 oz');
+      await ctx.close();
+    });
+
+    await section('In the ml setting, a tiny unit-less amount is questioned, not logged as a few ml', async () => {
+      const { ctx, pg } = await open({ settings: { unit: 'ml' } });
+      await pg.click('#w-other'); await pg.fill('#wo-amt', '0.5'); await pg.click('#wo-add'); await pg.waitForTimeout(200);
+      ok(/0\.5 L/.test(await pg.textContent('#sheet')), 'water "0.5" asks for 0.5 L');
+      ok((await dbEntries(pg)).length === 0, 'nothing logged');
+      await pg.fill('#wo-amt', '0,33'); await pg.click('#wo-add'); await pg.waitForTimeout(200);
+      ok((await dbEntries(pg)).length === 0 && /L\./.test(await pg.textContent('#sheet')), 'water "0,33" is not logged as 0 ml');
+      await pg.fill('#wo-amt', '0.5 L'); await pg.click('#wo-add'); await gone(pg); await pg.waitForTimeout(300);
+      let e = await dbEntries(pg);
+      ok(e.length === 1 && e[0].items[0].ml === 500, '"0.5 L" logs 500 ml');
+      await pg.click('#describe'); await pg.waitForSelector('#mn-name'); await pg.fill('#mn-name', 'Juice'); await pg.fill('#mn-kcal', '100');
+      await pg.click('#mn-drink'); await pg.waitForSelector('#mn-amt'); await pg.fill('#mn-amt', '0.3'); await pg.click('#mn-add'); await pg.waitForTimeout(200);
+      ok((await dbEntries(pg)).length === 1 && /0\.3 L/.test(await pg.textContent('#sheet')), 'a typed drink of "0.3" asks for 0.3 L');
+      await pg.fill('#mn-amt', '300'); await pg.click('#mn-add'); await gone(pg); await pg.waitForTimeout(300);
+      e = await dbEntries(pg);
+      ok(e.some(x => x.title === 'Juice' && x.items[0].ml === 300), '"300" logs 300 ml');
+      await pg.click('#tab-settings'); await pg.waitForSelector('#t-water');
+      await pg.fill('#t-water', '2.5'); await pg.click('#saveTargets'); await pg.waitForTimeout(200);
+      ok(/2\.5 L/.test(await pg.textContent('#tErr')), 'a water goal of "2.5" asks for 2.5 L');
+      ok(((await kvGet(pg, 'settings')) || {}).waterMl !== 3, 'the 3 ml goal was not saved');
+      await pg.fill('#t-water', '2.5 L'); await pg.click('#saveTargets'); await pg.waitForTimeout(300);
+      ok(((await kvGet(pg, 'settings')) || {}).waterMl === 2500, '"2.5 L" saves 2,500 ml');
+      await ctx.close();
+    });
+
+    await section('CSV grams keep one decimal, like the app', async () => {
+      const { ctx, pg } = await open();
+      await pg.click('#describe'); await pg.waitForSelector('#mn-name'); await pg.fill('#mn-name', 'Crackers'); await pg.fill('#mn-kcal', '60');
+      await pg.fill('#mn-fat', '1.5'); await pg.fill('#mn-protein', '0.5'); await pg.click('#mn-add'); await gone(pg); await pg.waitForTimeout(300);
+      await pg.click('#tab-settings'); await pg.waitForSelector('#csvEntries');
+      const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'hunt-'));
+      const get = async id => { const [d] = await Promise.all([pg.waitForEvent('download'), pg.click(id)]); const f = path.join(dir, id.slice(1)); await d.saveAs(f);
+        return fs.readFileSync(f, 'utf8').split('\r\n'); };
+      const en = await get('#csvEntries'), dy = await get('#csvDays');
+      const h = en[0].split(','), row = en[1].split(',');
+      ok(row[h.indexOf('Fat (g)')] === '1.5' && row[h.indexOf('Protein (g)')] === '0.5', `entry CSV: fat 1.5, protein 0.5 (${en[1]})`);
+      const dh = dy[0].split(','), drow = dy[1].split(',');
+      ok(drow[dh.indexOf('Fat (g)')] === '1.5', `daily CSV: fat 1.5 (${dy[1]})`);
+      fs.rmSync(dir, { recursive: true, force: true });
+      await ctx.close();
+    });
+
+    await section('Closing a read that was not added yet, or a photo not sent yet, has Undo', async () => {
+      const { ctx, pg } = await open({ key: true });
+      await pg.click('#describe'); await pg.fill('#ds-text', 'chili'); await pg.click('#ds-read'); await pg.waitForSelector('#saveEdit');
+      await pg.click('#m-0-2'); await pg.click('#sh-close'); await gone(pg);
+      ok(/wasn't added/.test(await toastText(pg)), 'closing "Check it over" says it was not added: ' + await toastText(pg));
+      await undo(pg); await pg.waitForSelector('#saveEdit');
+      ok((await pg.textContent('#ik-0')).trim() === '150', 'Undo brings the read back, with the ½ still chosen');
+      await pg.click('#saveEdit'); await gone(pg); await pg.waitForTimeout(300);
+      let e = await dbEntries(pg);
+      ok(e.length === 1 && e[0].items[0].kcal * e[0].items[0].mult === 150, 'and it can be added');
+      await pg.setInputFiles('#cam', { name: 'meal.jpg', mimeType: 'image/jpeg', buffer: JPG }); await pg.waitForSelector('#ph-add');
+      await pg.keyboard.press('Escape'); await gone(pg);
+      ok(/Photo not added/.test(await toastText(pg)), 'closing the photo sheet says the photo was not added');
+      await undo(pg); await pg.waitForSelector('#ph-add');
+      ok(await pg.$eval('#sheet img', i => i.complete && i.naturalWidth > 0).catch(() => false), 'Undo brings the photo back, still showing');
+      await pg.click('#ph-add'); await pg.waitForSelector('#saveEdit'); await pg.click('#saveEdit'); await gone(pg); await pg.waitForTimeout(300);
+      e = await dbEntries(pg);
+      ok(e.length === 2, 'and it can be read and added');
+      await ctx.close();
+    });
+
+    await section('Stop on a photo read has Undo, which keeps the photo to be read', async () => {
+      let held = [];
+      const { ctx, pg } = await open({ key: true, hold: r => { held.push(r); } });
+      await pg.setInputFiles('#cam', { name: 'meal.jpg', mimeType: 'image/jpeg', buffer: JPG }); await pg.waitForSelector('#ph-add');
+      await pg.click('#ph-add'); await pg.waitForSelector('#rd-stop'); await pg.waitForTimeout(300);
+      await pg.click('#rd-stop'); await gone(pg); await pg.waitForTimeout(200);
+      ok(/Stopped/.test(await toastText(pg)) && await pg.$('#toast-undo'), 'Stop says so and offers Undo');
+      ok((await dbEntries(pg)).length === 0, 'nothing in the log after Stop');
+      await undo(pg); await pg.waitForTimeout(300);
+      const e = await dbEntries(pg);
+      ok(e.length === 1 && e[0].src === 'photo', 'Undo puts the photo in the log to be read');
+      held.forEach(r => r.abort().catch(() => {}));
+      await ctx.close();
+    });
+
+    await section('Discarding a Supper Board meal, removing a one-tap meal and forgetting your numbers have Undo', async () => {
+      const saved = [{ id: 'm1', title: 'Oats', type: 'meal', desc: '', exact: true, items: [item({ name: 'Oats', kcal: 150, mult: 1 })] }];
+      const foods = { 'greek yogurt': { name: 'Greek yogurt', portion: '1 cup', kind: 'food', ml: 0, kcal: 130, protein: 22, carbs: 9, fat: 0, updated: 1 } };
+      const { ctx, pg } = await open({ kv: { saved, foods } });
+      const p = payload({ date: TODAY });
+      await paste(pg, p); await pg.waitForSelector('#sb-discard'); await pg.click('#sb-discard'); await gone(pg);
+      ok(/Discarded/.test(await toastText(pg)) && await pg.$('#toast-undo'), 'Discard offers Undo');
+      await undo(pg);
+      ok(await pg.$('#sbWaiting'), 'Undo brings the meal back to the Today banner');
+      await pg.click('#sbReviewBtn'); await pg.waitForSelector('#sb-add'); await pg.click('#sb-add'); await gone(pg); await pg.waitForTimeout(300);
+      ok((await dbEntries(pg)).some(e => e.sbId === p.id), 'and it can still be added');
+      await pg.click('#tab-settings'); await pg.waitForSelector('#ds-m1');
+      await pg.click('#ds-m1'); await pg.click('#ds-m1'); await pg.waitForTimeout(300);
+      ok(!(await pg.$('#ds-m1')) && /Removed Oats/.test(await toastText(pg)), 'removing a one-tap meal says so');
+      await undo(pg);
+      ok(await pg.$('#ds-m1') && ((await kvGet(pg, 'saved')) || []).some(m => m.id === 'm1'), 'Undo puts the one-tap meal back, stored');
+      await pg.click('#df-greek-yogurt'); await pg.click('#df-greek-yogurt'); await pg.waitForTimeout(300);
+      ok(!(await pg.$('#df-greek-yogurt')) && /Forgot Greek yogurt/.test(await toastText(pg)), 'forgetting your numbers says so');
+      await undo(pg);
+      ok(await pg.$('#df-greek-yogurt') && ((await kvGet(pg, 'foods')) || {})['greek yogurt'], 'Undo puts your numbers back, stored');
+      await ctx.close();
+    });
+
+    await section('Waiting reads are named, and a meal deleted since says how to log it again', async () => {
+      const { ctx, pg } = await open({ key: true });
+      await ctx.setOffline(true);
+      await pg.click('#describe'); await pg.fill('#ds-text', 'two eggs'); await pg.click('#ds-read'); await gone(pg); await pg.waitForTimeout(300);
+      const b = await pg.textContent('#queueTip');
+      ok(/1 description waiting/.test(b) && !/photo/.test(b), 'one waiting description: ' + b);
+      await ctx.setOffline(false); await pg.waitForTimeout(1500);
+      const p = payload({ date: TODAY, name: 'Tacos' });
+      await paste(pg, p); await pg.waitForSelector('#sb-add'); await pg.click('#sb-add'); await gone(pg); await pg.waitForTimeout(400);
+      const e = (await dbEntries(pg)).find(x => x.sbId === p.id);
+      await pg.click(`[data-act="open"][data-id="${e.id}"]`); await pg.click('#delEntry'); await pg.click('#delEntry'); await gone(pg); await pg.waitForTimeout(400);
+      await paste(pg, p); await pg.waitForTimeout(300);
+      const msg = await pg.textContent('#sheet');
+      ok(/Already logged/.test(msg) && /deleted from your log/.test(msg) && /Send to Fuel Log/.test(msg), 'a deleted meal pasted again says how to log it again');
+      await ctx.close();
+    });
+
+    ok(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+  } catch (e){
+    failed++; console.log('  FAIL (setup) ' + (e && e.message || e));
+  } finally {
+    if (browser) await browser.close();
+    server.kill();
+  }
+  console.log(failed ? `\n${failed} check(s) failed` : '\nAll hunt checks passed');
+  process.exit(failed ? 1 : 0);
+})();

@@ -590,6 +590,13 @@ function amountIn(text, kind, bare){
   return bad(kind === 'count' ? 'Type a number of servings, like 1 or 1/2.' : kind === 'kcal' ? 'Type calories, like 250 or 1.5k.' : kind === 'g' ?
     `Type grams, like 12 or 1/2${kNote}.` : kind === 'mg' ? `Type milligrams, like 140${kNote}.` : kind === 'h' ? 'Type hours, like 6.' : `Type a plain number, like 12${kNote}.`);
 }
+// a drink under 10 ml is a slip, not a drink: in the ml setting "0.5" is half a liter typed without the L
+function tinyMl(raw, ml){
+  if (!(ml > 0) || Math.round(ml) >= 10) return '';
+  const s = String(raw == null ? '' : raw).trim().slice(0, 12);
+  return S.settings.unit === 'ml' && parseAmountU(s).unit === null ? `That's ${s} ml, less than a sip. For liters, type ${s} L.` :
+    "That's less than 10 ml. Check the amount.";
+}
 // Reads settings fields as amounts (empty = 0), each as [id, kind]. If one can't be read, says so and returns null so nothing is saved.
 function fieldAmounts(...fields){
   const out = [];
@@ -876,7 +883,7 @@ function findEntry(id){ for (const [date, d] of S.days) { const e = d.entries.fi
 const waterText = ml => {
   if (S.settings.unit === 'ml') return ml >= 1000 ? `${fmt1(ml / 1000)} L` : `${fmt(ml)} ml`;
   const oz = ml / OZ;
-  return `${oz < 10 && Math.round(oz * 10) % 10 ? fmt1(oz) : fmt(oz)} oz`;
+  return `${oz < 20 && Math.round(oz * 10) % 10 ? fmt1(oz) : fmt(oz)} oz`;
 };
 const waterSizes = () => S.settings.unit === 'ml' ? [[250, '250 ml'], [500, '500 ml'], [750, '750 ml']] : [[Math.round(8 * OZ), '8 oz'], [500, '16.9 oz'], [Math.round(24 * OZ), '24 oz']];
 const dateLabel = k => {
@@ -1308,14 +1315,16 @@ function placeholder(date, q){
   dayOf(date).entries.push(e); dayOf(date).entries.sort((a, b) => a.t - b.t); saveDay(date);
   return e;
 }
-function entryTime(date){
+// now for today; on an earlier day, that meal's usual time (Settings → Reminders), else the clock time on that day
+function entryTime(date, meal){
   const now = new Date();
   if (date === todayKey()) return now.getTime();
-  const d = parseKey(date); d.setHours(now.getHours(), now.getMinutes(), 0, 0); return d.getTime();
+  const usual = String(meal && meal !== 'snack' && ((S.settings.remind || {}).meals || {})[meal] || ''), hm = usual.match(/^(\d{1,2}):(\d{2})$/);
+  const d = parseKey(date); d.setHours(hm ? +hm[1] : now.getHours(), hm ? +hm[2] : now.getMinutes(), 0, 0); return d.getTime();
 }
 // resolves to the new entry's id once the entry and its photo or text are stored (null if they couldn't be)
 async function queueRead({ kind, mode, blob, text, caption, date, t, meal, err }){
-  date = date || S.date; t = t || entryTime(date);
+  date = date || S.date; t = t || entryTime(date, meal);
   const q = { id: newId(), entryId: newId(), kind, mode, blob: blob || null, text: text || '', caption: caption || '', date, t, meal: meal || '', error: err || null };
   const e = placeholder(date, q);
   const stuck = err && !retryable(err); // e.g. a key that didn't work: kept for "Try again now" once it's fixed, not retried by itself
@@ -1466,7 +1475,7 @@ function putEntry(id, next, date){
   render();
 }
 function makeEntry(date, type, items, extra){
-  return Object.assign({ id: newId(), t: entryTime(date), type, items: items.map(it => ({ ...it, mult: it.mult || 1 })) }, extra);
+  return Object.assign({ id: newId(), t: entryTime(date, type === 'meal' && extra && extra.meal), type, items: items.map(it => ({ ...it, mult: it.mult || 1 })) }, extra);
 }
 function addWater(ml){
   const date = S.date;
@@ -1653,10 +1662,13 @@ function actionsView(){
 function queueBanner(date){
   const waiting = S.queue.filter(q => !q.error || retryable(q.error));
   if (!waiting.length) return '';
-  const n = waiting.length, what = plural(n, 'photo or note', 'photos or notes');
-  if (!S.apiKey) return `<div class="banner water" id="queueTip"><b>${what} waiting to be read</b><span>Add your Claude API key in Settings and they'll be read right away.</span></div>`;
+  const n = waiting.length, ph = waiting.filter(q => q.kind === 'photo').length;
+  const what = [ph && plural(ph, 'photo'), n - ph && plural(n - ph, 'description')].filter(Boolean).join(' and ');
+  if (!S.apiKey) return `<div class="banner water" id="queueTip"><b>${what} waiting to be read</b>` +
+    `<span>Add your Claude API key in Settings and ${n === 1 ? "it'll" : "they'll"} be read right away.</span></div>`;
   if (navigator.onLine === false || waiting.some(q => q.error && q.error.kind === 'offline')) return `<div class="banner water" id="queueTip">` +
-    `<b>${what} waiting for a connection</b><span>They'll be read as soon as you're back online, then the photos are deleted.</span>` +
+    `<b>${what} waiting for a connection</b><span>${n === 1 ? "It'll" : "They'll"} be read as soon as you're back online${ph ? ', then the ' +
+    (ph === 1 ? 'photo is' : 'photos are') + ' deleted' : ''}.</span>` +
     `<div class="row"><button type="button" class="btn sm" data-act="tryQueue" id="tryQueue">Try now</button></div></div>`;
   if (waiting.some(q => q.error)) return `<div class="banner water" id="queueTip"><b>${what} waiting</b><span>${esc(errText(waiting.find(q =>
     q.error).error))}</span><div class="row"><button type="button" class="btn sm" data-act="tryQueue" id="tryQueue">Try now</button></div></div>`;
@@ -2266,6 +2278,17 @@ function closeSheet(){
   const back = lastFocus && document.contains(lastFocus) ? lastFocus : lfId ? document.getElementById(lfId) : null; // render() rebuilds the page, so find the opener again by id
   if (back) back.focus({ preventScroll: true }); else document.getElementById('tab-' + S.tab).focus({ preventScroll: true });
 }
+// ✕ or Esc. A read not added yet (Check it over, a label's servings) or a photo not sent yet can come back with Undo.
+function dismissSheet(){
+  const R = S.sheet, back = R && !R.sb && (R.kind === 'edit' && R.isNew && R.draft.items.length || R.kind === 'label' || R.kind === 'photo') ? R : null;
+  closeSheet();
+  if (!back) return;
+  toast(back.kind === 'photo' ? 'Photo not added' : back.kind === 'label' ? 'Label not added' : `${back.draft.title || 'It'} wasn't added`, () => {
+    if (S.sheet) closeSheet();
+    if (back.kind === 'photo') back.url = URL.createObjectURL(back.blob);
+    openSheet(back);
+  });
+}
 function renderSheet(first){
   const R = S.sheet; if (!R) return;
   const a = document.activeElement, fid = a && panelEl.contains(a) ? a.id : null;
@@ -2388,7 +2411,7 @@ function refreshEdit(){
   if (tot) tot.innerHTML = `<b class="num">${fmt(t.kcal)} cal</b><span class="num">Protein ${fmt1(t.protein)} g · Carbs ${fmt1(t.carbs)} g · Fat ${fmt1(t.fat)} g</span>`;
 }
 function openNewEdit(result, src, date, extra, when){
-  const t = (when && when.t) || entryTime(date);
+  const t = (when && when.t) || entryTime(date, when && when.meal);
   openSheet(Object.assign({ kind: 'edit', isNew: true, date, time: hhmm(t), date0: date, time0: hhmm(t), keep: false, editing: -1, fix: '', busy: false, fixError: '',
     draft: {
       title: result.title,
@@ -2815,7 +2838,13 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces 
     stopTicker(); readCtl = null;
     if (url) URL.revokeObjectURL(url);
     if (sb) return sbBack(sb, e && e.kind === 'cancel' ? '' : errText(e && e.kind ? e : { kind: 'api' }));
-    if (e && e.kind === 'cancel'){ closeSheet(); return; }
+    if (e && e.kind === 'cancel'){
+      closeSheet();
+      // Stop: nothing is added, but the photo (deleted otherwise) or the words can come back
+      if (blob) toast("Stopped. The photo wasn't added.", () => queueRead({ kind: 'photo', mode: mode || 'meal', blob, caption, date, t, meal }));
+      else toast('Stopped', () => { if (S.sheet) closeSheet(); openSheet(describeAgain({ text, caption, date, t, meal, replaces }, '')); });
+      return;
+    }
     if (e && retryable(e)){
       closeSheet();
       const id = await queueRead({ kind: blob ? 'photo' : 'text', mode: mode || 'meal', blob, text, caption, date, t, meal, err: e });
@@ -3030,6 +3059,7 @@ function csvCell(v){
   if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
+const csv1 = v => Math.round((v || 0) * 10) / 10; // grams keep one decimal, so a label's 1.5 g isn't written as 2
 function csvEntries(){
   const rows = [['Date', 'Time', 'Meal', 'Entry', 'Item', 'Portion', 'Amount', 'Calories', 'Protein (g)', 'Carbs (g)', 'Fat (g)', 'Fiber (g)',
     'Sugar (g)', 'Sodium (mg)', 'Caffeine (mg)', 'Volume (ml)', 'Counts as water (ml)', 'Standard drinks', 'Source', 'Exact', 'Caption']];
@@ -3038,7 +3068,7 @@ function csvEntries(){
     for (const it of e.items){
       const x = eff(it);
       rows.push([k, hhmm(e.t), e.type === 'meal' ? MEAL_NAME[e.meal || 'snack'] : e.type === 'drink' ? 'Drinks' : 'Water', e.title, it.name, it.portion, Math.round((it.mult || 1) * 100) / 100,
-        Math.round(x.kcal), Math.round(x.protein), Math.round(x.carbs), Math.round(x.fat), Math.round(x.fiber), Math.round(x.sugar),
+        Math.round(x.kcal), csv1(x.protein), csv1(x.carbs), csv1(x.fat), csv1(x.fiber), csv1(x.sugar),
           Math.round(x.sodium), Math.round(x.caffeine), Math.round(x.ml), Math.round(hydration(it)), Math.round(x.std * 10) / 10, e.src || '',
           e.exact ? 'yes' : 'no', e.caption || '']);
     }
@@ -3051,8 +3081,8 @@ function csvDays(){
     'Workout day']];
   for (const k of [...S.days.keys()].sort()){
     const t = dayTotals(k); if (!t.logged) continue;
-    rows.push([k, Math.round(t.kcal), targetsFor(k).kcal, Math.round(t.protein), Math.round(t.carbs), Math.round(t.fat), Math.round(t.fiber),
-      Math.round(t.sugar), Math.round(t.sodium), Math.round(t.caffeine), Math.round(t.water), Math.round(t.plain), Math.round(t.fromDrinks),
+    rows.push([k, Math.round(t.kcal), targetsFor(k).kcal, csv1(t.protein), csv1(t.carbs), csv1(t.fat), csv1(t.fiber),
+      csv1(t.sugar), Math.round(t.sodium), Math.round(t.caffeine), Math.round(t.water), Math.round(t.plain), Math.round(t.fromDrinks),
       Math.round(t.drinks * 10) / 10, Math.round(t.alc * 10) / 10, Math.round(t.std * 10) / 10, isTraining(k) ? 'yes' : 'no']);
   }
   return rows.map(r => r.map(csvCell).join(',')).join('\r\n');
@@ -3206,7 +3236,11 @@ function queueSupperBoard(payloads, source, opts){
     // pasting a meal that is already waiting (e.g. after the banner's "Not now") puts it first and reviews it, instead of calling it a duplicate
     const wi = S.sbQ.findIndex(q => q.p.id === r.p.id);
     if (source === 'paste' && wi >= 0 && !sbSeen(r.p.id) && !again.includes(S.sbQ[wi]) && !(S.sheet && S.sheet.p && S.sheet.p.id === r.p.id)){ again.push(S.sbQ[wi]); out.queued++; continue; }
-    if (sbSeen(r.p.id) || waiting){ out.dups++; out.dupNames.push(r.p.name); onSupperBoardDuplicate(r.p.id, source); continue; }
+    if (sbSeen(r.p.id) || waiting){
+      out.dups++; out.dupNames.push(r.p.name); onSupperBoardDuplicate(r.p.id, source);
+      if (!waiting && ![...S.days.values()].some(d => d.entries.some(e => e.sbId === r.p.id))) out.deleted = (out.deleted || 0) + 1;
+      continue;
+    }
     fresh.push({ p: r.p, source }); out.queued++;
   }
   // a meal you just pasted goes ahead of pasted meals you put off ("Not now"), so it is the one reviewed next; everything else queues at the back
@@ -3222,6 +3256,8 @@ function sbMessage(r){
   if (r.update) m.push('Update Fuel Log to read this.');
   if (r.bad) m.push(r.bad === 1 ? "Couldn't read that one. Copy it again from Supper Board." : `Couldn't read ${r.bad} of them. Copy them again from Supper Board.`);
   if (r.dups) m.push(r.dups === 1 ? 'Already logged.' : `${r.dups} already logged.`);
+  if (r.deleted) m.push(`${r.deleted === r.dups ? (r.dups === 1 ? 'It was' : 'They were') : r.deleted === 1 ? 'One was' : `${r.deleted} were`} ` +
+    'deleted from your log since. To log it again, tap Send to Fuel Log in Supper Board again.');
   return m.join(' ');
 }
 function sbPasteTap(){
@@ -3628,6 +3664,7 @@ document.addEventListener('click', ev => {
       const raw = String(R.amt || '').trim(), r = amountIn(raw, 'vol', st.unit), ml = r.n;
       if (raw && isNaN(ml)){ R.error = r.err; renderSheet(); break; }
       if (!(ml > 0)){ R.error = 'Enter an amount above 0, like 12 or 1/2.'; renderSheet(); break; }
+      if (tinyMl(raw, ml)){ R.error = tinyMl(raw, ml); renderSheet(); break; }
       if (ml > 5000){ R.error = "That's more than 5 liters. Check the amount."; renderSheet(); break; }
       closeSheet(); addWater(Math.round(ml)); break;
     }
@@ -3682,6 +3719,7 @@ document.addEventListener('click', ev => {
       if (drink){
         const a = amountIn(m.amt, 'vol', S.settings.unit);
         if (!String(m.amt || '').trim() || isNaN(a.n) || !(a.n > 0)){ R.error = String(m.amt || '').trim() && a.err ? a.err : 'How much is the drink? Like 12 oz or 350 ml.'; renderSheet(); break; }
+        if (tinyMl(m.amt, a.n)){ R.error = tinyMl(m.amt, a.n); renderSheet(); break; }
         if (a.n > 5000){ R.error = "That's more than 5 liters. Check the amount."; renderSheet(); break; }
         ml = Math.round(a.n);
       } else if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ R.error = 'Enter at least the calories.'; renderSheet(); break; }
@@ -3792,7 +3830,7 @@ document.addEventListener('click', ev => {
     // the editor
     case 'stopRead': if (readCtl) readCtl.abort(); break;
     case 'readBg': if (R.job) R.job.move(); break;
-    case 'close': closeSheet(); break;
+    case 'close': dismissSheet(); break;
     case 'mult': R.draft.items[i].mult = MULTS[+b.dataset.v]; renderSheet(); break;
     case 'editItem': R.editing = R.editing === i ? -1 : i; renderSheet(); break;
     case 'dropItem': R.draft.items.splice(i, 1); R.editing = -1; renderSheet(); break;
@@ -3898,7 +3936,9 @@ document.addEventListener('click', ev => {
       const kcal = v('#t-kcal'), protein = v('#t-protein'), carbs = v('#t-carbs'), fat = v('#t-fat'), water = v('#t-water');
       const bad = ['#t-kcal', '#t-protein', '#t-carbs', '#t-fat', '#t-water'].find(id => isNaN(v(id)));
       const err = bad ? rd(bad).err : !(kcal >= 800 && kcal <= 8000) ?
-        'Calories should be between 800 and 8,000.' : !(water > 0) ? 'Enter a water goal above 0.' : protein > 500 ?
+        'Calories should be between 800 and 8,000.' : !(water > 0) ? 'Enter a water goal above 0.' : water < 250 ? (st.unit === 'ml' &&
+        parseAmountU(raw('#t-water')).unit === null ? `That's ${raw('#t-water').slice(0, 12)} ml a day. For liters, type ${raw('#t-water').slice(0, 12)} L.` :
+        `A water goal should be at least ${st.unit === 'ml' ? '250 ml' : '8 oz'}.`) : protein > 500 ?
         'Protein should be under 500 g.' : carbs > 1000 ? 'Carbs should be under 1,000 g.' : fat > 400 ? 'Fat should be under 400 g.' : '';
       if (err){ const el = $('#tErr'); el.textContent = err; el.hidden = false; break; }
       Object.assign(st, { kcal: Math.round(kcal), protein: Math.round(protein), carbs: Math.round(carbs), fat: Math.round(fat), waterMl: Math.round(water) });
@@ -3985,17 +4025,22 @@ document.addEventListener('click', ev => {
     case 'dropSaved': {
       const id = b.dataset.id;
       if (S.confirmDrop !== id){ S.confirmDrop = id; render(); break; } S.confirmDrop = null;
+      const at = S.saved.findIndex(m => m.id === id), gone = S.saved[at];
       S.saved = S.saved.filter(m => m.id !== id);
       saveKV('saved', S.saved);
       render();
+      if (gone) toast(`Removed ${gone.title}`, () => { if (!S.saved.some(m => m.id === id)){ S.saved = [...S.saved.slice(0, at), gone, ...S.saved.slice(at)];
+        saveKV('saved', S.saved); render(); } });
       break;
     }
     case 'dropFood': {
       const k = b.dataset.k;
       if (S.confirmDrop !== 'food:' + k){ S.confirmDrop = 'food:' + k; render(); break; } S.confirmDrop = null;
+      const gone = S.foods[k];
       delete S.foods[k];
       saveKV('foods', S.foods);
       render();
+      if (gone) toast(`Forgot ${gone.name || 'that food'}`, () => { if (!S.foods[k]){ S.foods[k] = gone; saveKV('foods', S.foods); render(); } });
       break;
     }
     case 'csvEntries': shareOrSave(`fuel-log-entries-${todayKey()}.csv`, 'text/csv', csvEntries()); break;
@@ -4034,7 +4079,7 @@ document.addEventListener('click', ev => {
     case 'ibEmail': ibEmail(); break;
     case 'ibCheck': ibRead(true); break;
     case 'ibSignOut': if (fb) fb.au.signOut(fb.auth).then(() => toast('Signed out of the Supper Board inbox'), () => toast("Couldn't sign out. Try again.")); break;
-    case 'sbDiscard': { const it = S.sbQ.shift(); if (it) onSupperBoardDiscarded(it.p.id, it.source); sbNext(); toast('Discarded'); break; }
+    case 'sbDiscard': { const it = S.sbQ.shift(); if (it) onSupperBoardDiscarded(it.p.id, it.source); sbNext(); toast('Discarded', it ? () => sbUndo(it) : null); break; }
     case 'pasteRestore': { const t = ($('#pasteBox') || {}).value || S.pasteText; if (restoreText(t)){ S.pasteOpen = false; S.pasteText = ''; render(); } break; }
     case 'undo': { const u = S.undo; S.undo = null; $('#toast').hidden = true; clearTimeout(toastT); if (u) u(); break; }
   }
@@ -4130,7 +4175,7 @@ document.addEventListener('keydown', ev => {
     if (i < 0 || (ev.shiftKey && i === 0) || (!ev.shiftKey && i === f.length - 1)){ ev.preventDefault(); f[ev.shiftKey ? f.length - 1 : 0].focus(); }
     return;
   }
-  if (ev.key === 'Escape' && S.sheet){ if (S.sheet.kind === 'reading'){ if (readCtl) readCtl.abort(); } else closeSheet(); return; }
+  if (ev.key === 'Escape' && S.sheet){ if (S.sheet.kind === 'reading'){ if (readCtl) readCtl.abort(); } else dismissSheet(); return; }
   if (ev.key === 'Enter' && t.id === 'ed-fix'){ ev.preventDefault(); $('#fixIt') && $('#fixIt').click(); }
   if (ev.key === 'Enter' && t.id === 'caption'){ ev.preventDefault(); t.blur(); }
   if (ev.key === 'Enter' && (t.id === 'ib-pass' || t.id === 'ib-email')){ ev.preventDefault(); if (t.id === 'ib-email') $('#ib-pass') && $('#ib-pass').focus(); else ibEmail(); }
