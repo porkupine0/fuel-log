@@ -322,7 +322,7 @@ async function inboxTests(browser, errors){
     ok((await dbRead(page)).entries.length === 1, 'nothing was logged by those');
 
     console.log('No numbers, no API key');
-    ok(await page.isVisible('#keyTip') && !(await dbRead(page)).kv.secret, 'no API key set');
+    ok(await page.isVisible('#setupCard') && !(await dbRead(page)).kv.secret, 'no API key set');
     await paste(text(NONUM));
     await page.waitForSelector('#sb-man');
     await noSideScroll('review sheet without numbers');

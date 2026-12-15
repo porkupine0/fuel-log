@@ -150,32 +150,33 @@ const sbText = p => `Supper Board → Fuel Log: 1 serving of ${p.name} (${p.meal
     {
       console.log('Set your targets banner');
       let { page, errors, ctx } = await newPage();
-      ok(await page.locator('#targetsTip').count() === 1, 'shown when settings were never saved');
+      ok(await page.locator('#setupCard').count() === 1, 'shown when settings were never saved');
       await noSide(page, 'targets banner');
       await page.setViewportSize({ width: 390, height: 844 });
       await page.screenshot({ path: path.join(process.env.SHOT_DIR || require('os').tmpdir(), 'targets-banner.png') });
       await page.click('#goTargets'); await settle(page);
       ok(await page.locator('#helper').count() === 1 && await page.evaluate(() => document.getElementById('helper').open), 'the button opens the target helper on Settings');
       await page.click('#tab-today'); await settle(page);
-      ok(await page.locator('#targetsTip').count() === 1, 'still there until targets are saved');
+      ok(await page.locator('#setupCard').count() === 1, 'still there until targets are saved');
       await page.click('#tab-settings'); await page.click('#useHelper'); await settle(page);
+      await page.evaluate(() => { S.apiKey = 'sk-test'; }); // the card also covers the optional key, so it is gone only when that is set too
       await page.click('#tab-today'); await settle(page);
-      ok(await page.locator('#targetsTip').count() === 0, 'gone once targets are saved');
+      ok(await page.locator('#setupCard').count() === 0, 'gone once targets are saved (and a key is set)');
       await ctx.close();
 
       ({ page, errors, ctx } = await newPage());
-      await page.click('#targetsTipDone'); await settle(page);
-      ok(await page.locator('#targetsTip').count() === 0, '"Not now" dismisses it');
+      await page.click('#setupDone'); await settle(page);
+      ok(await page.locator('#setupCard').count() === 0, '"Not now" dismisses it');
       await page.reload(); await page.waitForSelector('#describe');
-      ok(await page.locator('#targetsTip').count() === 0, 'and it stays dismissed after a reload');
+      ok(await page.locator('#setupCard').count() === 0, 'and it stays dismissed after a reload');
       ok(!await page.evaluate(() => S.meta.settingsSaved), 'dismissing does not pretend settings were saved');
       await ctx.close();
 
       // someone who saved settings never sees it
       ({ page, errors, ctx } = await newPage());
-      await page.evaluate(() => { S.meta.settingsSaved = true; saveMeta(); S.settings.kcal = 2500; saveKV('settings', S.settings); });
+      await page.evaluate(() => { S.meta.settingsSaved = true; saveMeta(); S.settings.kcal = 2500; saveKV('settings', S.settings); S.apiKey = 'sk-test'; saveKV('secret', 'sk-test'); });
       await page.reload(); await page.waitForSelector('#describe');
-      ok(await page.locator('#targetsTip').count() === 0, 'never shown when settings were saved');
+      ok(await page.locator('#setupCard').count() === 0, 'never shown when settings were saved');
       ok(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
       await ctx.close();
     }

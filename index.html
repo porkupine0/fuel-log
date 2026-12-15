@@ -529,7 +529,7 @@ const UFRAC = { '½': 1 / 2, '⅓': 1 / 3, '⅔': 2 / 3, '¼': 1 / 4, '¾': 3 / 
   '⅙': 1 / 6, '⅚': 5 / 6, '⅐': 1 / 7, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8, '⅑': 1 / 9, '⅒': 1 / 10 };
 const UNIT_RE = /([\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒.]) ?(?:fl\.? ?oz|mg|kcal|cals?|g|oz|ml|l|x|×|cups?|tbsp|tsp|servings?|pieces?|slices?|scoops?)\.?$/i;
 function parseAmount(text){
-  let s = String(text == null ? '' : text).replace(/[⁄∕]/g, '/').replace(/[\s ]+/g, ' ').trim();
+  let s = String(text == null ? '' : text).replace(/[⁄∕]/g, '/').replace(/[\s ]+/g, ' ').replace(/(\d) ?\/ ?(\d)/g, '$1/$2').trim();
   let m, n = NaN, mult = 1;
   // only known units are dropped ("2 cups", "20g", "16 fl oz"); a trailing k means thousands ("1.5k" = 1,500); any other word makes it unreadable
   if (/[\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒] ?[kK]$/.test(s)){ s = s.replace(/ ?[kK]$/, ''); mult = 1000; }
@@ -558,6 +558,7 @@ const here = () => (location.host + location.pathname).replace(/index\.html$/, '
 const MODEL = 'claude-opus-5-5';
 const SDK_URL = './vendor/anthropic-sdk-0.131.0.js';
 const OZ = 29.5735;
+const COST = 'about 2–3¢ a photo, about 1¢ a description'; // the one cost line, shown everywhere (measured)
 const MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snack', 'Snacks']];
 const MEAL_NAME = Object.fromEntries(MEALS);
 const MULTS = [0.25, 1 / 3, 0.5, 1, 1.5, 2];
@@ -1153,7 +1154,7 @@ function applyMine(items){
     return o;
   });
 }
-const PARTIAL_RE = /\b(half|halves|quarter|third|bites?|part of|some of|most of|rest of|all but|leftovers?|left over|remaining)\b|%|[¼½¾⅓⅔⅛]|\d ?\/ ?\d/i;
+const PARTIAL_RE = /\b(half|halves|quarter|third|bites?|part of|some of|most of|rest of|all but|leftovers?|left over|remaining)\b|\d ?%\s*of\b|[¼½¾⅓⅔⅛]|\d ?\/ ?\d/i;
 function cleanMeal(r, noMine){
   if (!r || typeof r !== 'object') throw { kind: 'bad' };
   const str = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
@@ -1489,11 +1490,15 @@ function todayView(){
 function banners(){
   const out = [];
   if (S.calOffer) out.push(calOfferView());
-  if (S.sbQ.length && !S.sheet) out.push(sbBanner());
-  if (!S.meta.settingsSaved && !S.meta.targetsTipDone) out.push(`<div class="banner" id="targetsTip"><b>Set your targets</b>
-    <span>Fuel Log is using starting numbers, not yours. The target helper works out yours from your age, height, weight and goal.</span>
-    <div class="row"><button type="button" class="primary sm" data-act="goTargets" id="goTargets">Set my targets</button>
-    <button type="button" class="btn sm" data-act="targetsTipDone" id="targetsTipDone">Not now</button></div></div>`);
+  if (S.sbQ.length && !S.sheet && !S.sbHide) out.push(sbBanner());
+  const needT = !S.meta.settingsSaved, needK = !S.apiKey;
+  if (!S.meta.targetsTipDone && (needT || needK)) out.push(`<div class="banner" id="setupCard"><b>Get set up</b>
+    <span>${needT ? 'Fuel Log is using starting numbers, not yours. The target helper works out yours from your age, height, weight and goal. ' : ''}${
+    needK ? `Optional: add your Claude API key once and every photo, label and description gets read for you (${COST}). ` +
+    'Water, drinks and your own numbers work without it.' : ''}</span>
+    <div class="row">${needT ? '<button type="button" class="primary sm" data-act="goTargets" id="goTargets">Set my targets</button>' : ''}${
+    needK ? '<button type="button" class="btn sm" data-act="goKey" id="goKey">Add my key</button>' : ''}
+    <button type="button" class="btn sm" data-act="targetsTipDone" id="setupDone">Not now</button></div></div>`);
   if (isIOS && !standalone() && !S.meta.homeTipDone) out.push(`<div class="banner" id="homeTip"><b>Put Fuel Log on your Home Screen</b>` +
     `<span>Tap Share, then Add to Home Screen. Set it up there: a Home Screen app keeps its own data, separate from Safari, and iPhone won't clear ` +
     `it.${S.days.size ? ' Your log here can come along: Settings → Backup &amp; move → Copy for Home Screen.' :
@@ -1503,9 +1508,6 @@ function banners(){
     `Copy for Home Screen. Then come back and paste it here.</span><div class="row"><button type="button" class="btn sm" data-act="pasteOpen" ` +
     `id="moveInPaste">Paste my log</button><button type="button" class="btn sm" data-act="moveDone" id="moveInSkip">Start fresh</button></div>` +
     `</div>`);
-  if (!S.apiKey) out.push(`<div class="banner" id="keyTip"><b>Set up photo reading</b><span>Add your Claude API key once, and every photo, label ` +
-    `and description gets read for you. Water, drinks and your own numbers work without it.</span><div class="row"><button type="button" ` +
-    `class="btn sm" data-act="goKey" id="goKey">Add my key</button></div></div>`);
   const nb = backupDue();
   if (nb) out.push(`<div class="banner warn" id="backupNudge"><b>${plural(nb, 'day')} logged since your last backup</b><span>Your log lives only ` +
     `on this phone.</span><div class="row"><button type="button" class="btn sm" data-act="backup" id="nudgeBackup">Save a backup</button>` +
@@ -1989,14 +1991,14 @@ function settingsView(){
     <p>Your log is saved on this phone and works offline. It isn't stored anywhere else, so save a backup now and then.</p>
     <p>If you sign in to the Supper Board inbox, meals you send from Supper Board pass through the family's Supper Board database (Google ` +
       `Firebase) and are deleted from it once you log or discard them here. Your log itself still stays on this phone.</p>
-    <p>Reads go to Claude through your own API key, so Anthropic bills your account about 2 to 4 cents per photo.</p>
+    <p>Reads go to Claude through your own API key, so Anthropic bills your account ${COST}.</p>
   </section>`;
 }
 function keyPanel(){
   const k = S.apiKey;
   return `<section class="card" id="keyCard"><h2>Claude API key</h2>
     ${k ? `<p>Saved on this phone: <b class="num">${esc(k.slice(0, 10))}…${esc(k.slice(-4))}</b></p>` :
-      `<p>Fuel Log reads photos with Claude through your own API key. You pay Anthropic for what you use, roughly 3 to 7 cents a photo.</p>
+      `<p>Fuel Log reads photos with Claude through your own API key. You pay Anthropic for what you use: ${COST}.</p>
       <ol class="steps"><li>Open <a href="https://console.anthropic.com/settings/keys" target="_blank" rel="noopener">console.anthropic.com</a> and sign in or create an account.</li>
       <li>Under Billing, add a payment method and a few dollars of credit. Setting a monthly spend limit is a good idea.</li>
       <li>Under API keys, create a key and copy it.</li><li>Paste it here and tap Save.</li></ol>`}
@@ -2034,13 +2036,18 @@ function testKey(prefix){
 function macroSum(p, c, f){ return `Your macros add up to about ${fmt((+p || 0) * 4 + (+c || 0) * 4 + (+f || 0) * 9)} calories (4 per gram of protein and carbs, 9 per gram of fat).`; }
 const ACT = [['sedentary', 'Mostly sitting', 1.2], ['light', 'Light: 1–3 workouts a week', 1.375], ['moderate', 'Moderate: 3–5 a week', 1.55],
   ['very', 'Very active: 6–7 a week', 1.725], ['athlete', 'Hard training twice a day', 1.9]];
+// With Workout day on, planned workouts are added on top of the target (Settings → Workout days), so the helper's activity choices mean
+// activity OUTSIDE those workouts (name, label, factor); counting workouts here too would add them twice.
+const ACT_OUT = [['sedentary', 'Mostly sitting', 1.2], ['light', 'Light: on my feet some of the day', 1.3], ['moderate', 'Active: on my feet most of the day', 1.4],
+  ['very', 'Very active: a physical job', 1.5], ['athlete', 'Heavy labor all day', 1.6]];
+const actTable = () => (S.settings.train && S.settings.train.on ? ACT_OUT : ACT);
 // a helper box (age, height, weight) keeps what was typed as a plain number, or '' when it can't be read
 const helperText = v => { const n = parseAmount(v); return isNaN(n) ? '' : String(Math.round(n * 100) / 100); };
 function helperCalc(h){
   const kg = h.wUnit === 'lb' ? (+h.weight || 0) * 0.453592 : +h.weight || 0;
   const cm = h.hUnit === 'ft' ? ((+h.ft || 0) * 12 + (+h.inch || 0)) * 2.54 : +h.cm || 0;
   const bmr = 10 * kg + 6.25 * cm - 5 * (+h.age || 0) + (h.sex === 'male' ? 5 : -161);
-  const tdee = bmr * (ACT.find(a => a[0] === h.activity) || ACT[2])[2];
+  const tbl = actTable(), tdee = bmr * (tbl.find(a => a[0] === h.activity) || tbl[2])[2];
   const kcal = Math.round((h.goal === 'cut' ? tdee * 0.8 : h.goal === 'build' ? tdee * 1.1 : tdee) / 10) * 10;
   const lb = kg / 0.453592, protein = Math.round((h.goal === 'cut' ? 1 : 0.8) * lb), fat = Math.round(kcal * 0.25 / 9);
   const carbs = Math.max(0, Math.round((kcal - protein * 4 - fat * 9) / 4));
@@ -2060,7 +2067,10 @@ function helperPanel(){
       <div class="chips"><button type="button" class="chip" data-act="hUnit" id="hu" aria-pressed="false">Use ${h.hUnit === 'ft' ? 'cm' :
         'ft and in'}</button><button type="button" class="chip" data-act="wUnit" id="wu" aria-pressed="false">Use ${h.wUnit === 'lb' ? 'kg' :
         'lb'}</button></div>
-      <label class="fld" for="h-activity"><span>Activity</span>${sel('h-activity', ACT.map(a => [a[0], a[1]]), h.activity).replace('data-help="h-activity"', 'data-help="activity"')}</label>
+      <label class="fld" for="h-activity"><span>Activity</span>${sel('h-activity', actTable().map(a => [a[0], a[1]]),
+        h.activity).replace('data-help="h-activity"', 'data-help="activity"')}</label>
+      <p class="note" id="actNote">${S.settings.train.on ? 'Workout day is on, so choose your activity outside planned workouts. ' +
+        'Your workouts are added on workout days.' : 'Workout day is off, so include your workouts in this choice.'}</p>
       <div class="seg" role="group" aria-label="Goal">${[['cut', 'Lose fat'], ['maintain', 'Maintain'], ['build', 'Build muscle']].map(([k,
         l]) => `<button type="button" data-act="hGoal" data-v="${k}" aria-pressed="${h.goal === k}" id="hg-${k}">${l}</button>`).join('')}</div>
       <div id="helperOut">${helperOut(r)}</div>
@@ -2108,6 +2118,7 @@ function backupPanel(){
       `data-file="restorefile">Restore from file</label></div>
     <h3>Move to the Home Screen app or another phone</h3>
     <label class="check" for="incKey"><input type="checkbox" id="incKey" data-inc="1"${S.incKey ? ' checked' : ''}> Include my API key</label>
+    <p class="note" id="incKeyWarn">If you include it, your key goes onto the clipboard or into the file in plain text. Only paste or keep it somewhere private.</p>
     <div class="row2"><button type="button" class="btn" data-act="copyAll" id="copyAll"${S.days.size || S.apiKey ? '' : ' disabled'}>${isIOS &&
       !standalone() ? 'Copy for Home Screen' : 'Copy my log'}</button><button type="button" class="btn" data-act="pasteOpen" id="pasteOpen">` +
       `Paste a copied log</button></div>
@@ -3037,18 +3048,23 @@ function sbDescribeText(p, n){
 // Returns { queued, dups, bad, update, names }. Opens the review sheet when nothing else is open; otherwise a banner on Today waits.
 // opts.open === false: never open the sheet, only the banner (the inbox uses it for meals you already put off).
 function queueSupperBoard(payloads, source, opts){
-  const out = { queued: 0, dups: 0, bad: 0, update: 0, dupNames: [] }, fresh = [];
+  const out = { queued: 0, dups: 0, bad: 0, update: 0, dupNames: [] }, fresh = [], again = [];
   for (let raw of payloads || []){
     if (typeof raw === 'string'){ try { raw = JSON.parse(raw); } catch (e){ out.bad++; continue; } }
     const r = sbValidate(raw);
     if (r.error){ if (r.error === 'version') out.update++; else out.bad++; continue; }
     const waiting = S.sbQ.some(q => q.p.id === r.p.id) || fresh.some(q => q.p.id === r.p.id) || (S.sheet && S.sheet.p && S.sheet.p.id === r.p.id);
+    // pasting a meal that is already waiting (e.g. after the banner's "Not now") puts it first and reviews it, instead of calling it a duplicate
+    const wi = S.sbQ.findIndex(q => q.p.id === r.p.id);
+    if (source === 'paste' && wi >= 0 && !sbSeen(r.p.id) && !again.includes(S.sbQ[wi]) && !(S.sheet && S.sheet.p && S.sheet.p.id === r.p.id)){ again.push(S.sbQ[wi]); out.queued++; continue; }
     if (sbSeen(r.p.id) || waiting){ out.dups++; out.dupNames.push(r.p.name); onSupperBoardDuplicate(r.p.id, source); continue; }
     fresh.push({ p: r.p, source }); out.queued++;
   }
   // a meal you just pasted goes ahead of pasted meals you put off ("Not now"), so it is the one reviewed next; everything else queues at the back
   const at = source === 'paste' ? S.sbQ.findIndex(q => q.later && q.source === 'paste') : -1;
   if (at >= 0 && !(S.sheet && S.sheet.kind === 'sb')) S.sbQ.splice(at, 0, ...fresh); else S.sbQ.push(...fresh);
+  if (again.length){ S.sbQ = S.sbQ.filter(q => !again.includes(q)); again.forEach(q => { delete q.later; }); S.sbQ.unshift(...again); }
+  if (out.queued) S.sbHide = false;
   if (out.queued){ if ((!opts || opts.open !== false) && (!S.sheet || S.sheet.kind === 'sbPaste')) sbReview(); else render(); }
   return out;
 }
@@ -3830,7 +3846,7 @@ document.addEventListener('click', ev => {
     case 'sbPaste': sbPasteTap(); break;
     case 'sbRead': sbReadBox(); break;
     case 'sbReview': sbReview(); break;
-    case 'sbClearQ': S.sbQ.length = 0; render(); break;
+    case 'sbClearQ': S.sbHide = true; render(); break; // hides the banner for this session only; the meals stay queued
     case 'sbMeal': R.meal = b.dataset.v; renderSheet(); break;
     case 'sbAdd': sbAdd(); break;
     case 'sbEstimate': sbEstimate(); break;
