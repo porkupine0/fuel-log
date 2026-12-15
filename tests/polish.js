@@ -29,7 +29,7 @@ const MEAL = { title: 'Lunch', description: 'x', confidence: 'medium', note: '',
   try {
     await waitForServer();
     browser = await chromium.launch();
-    for (const [label, width, rootPx] of [['320 px', 320, null], ['200% text', 390, '34px']]){
+    for (const [label, width, rootPx] of [['320 px', 320, null], ['200% text', 390, '34px'], ['320 px at 200% text', 320, '34px']]){
       console.log(`\n== ${label} ==`);
       const ctx = await browser.newContext({ viewport: { width, height: 844 }, serviceWorkers: 'block' });
       const page = await ctx.newPage();
@@ -72,6 +72,13 @@ const MEAL = { title: 'Lunch', description: 'x', confidence: 'medium', note: '',
       const ov = await page.evaluate(() => { const a = document.getElementById('toast').getBoundingClientRect(), b = document.getElementById('sheet-title').getBoundingClientRect();
         return { a: [a.top, a.bottom], b: [b.top, b.bottom], overlap: a.bottom > b.top && a.top < b.bottom && a.right > b.left && a.left < b.right }; });
       ok(!ov.overlap, 'toast stays clear of the sheet title ' + JSON.stringify(ov));
+      const tt = await page.evaluate(() => { const t = document.getElementById('toast'), a = t.getBoundingClientRect(), x = document.getElementById('sh-close'), c = x.getBoundingClientRect(),
+          sp = t.querySelector('span'), lh = parseFloat(getComputedStyle(sp).lineHeight) || parseFloat(getComputedStyle(sp).fontSize) * 1.3, cs = getComputedStyle(t);
+        return { lines: Math.round(sp.getBoundingClientRect().height / lh), radius: parseFloat(cs.borderTopLeftRadius), fs: parseFloat(getComputedStyle(document.documentElement).fontSize),
+          left: a.left, right: a.right, h: a.height, w: innerWidth, xOver: a.bottom > c.top && a.top < c.bottom && a.right > c.left && a.left < c.right }; });
+      ok(tt.lines <= 2, 'toast text is at most 2 lines: ' + JSON.stringify(tt));
+      ok(tt.lines < 2 || tt.radius <= tt.fs * 1.5, 'toast is a rounded box, not a big circle, when it has several lines: ' + JSON.stringify(tt));
+      ok(!tt.xOver && tt.left >= 0 && tt.right <= tt.w, 'toast is on screen and clear of the sheet close button');
       await shot(`toast-${width}`);
       ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors[0] : ''));
       await ctx.close();

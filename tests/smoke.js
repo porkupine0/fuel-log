@@ -300,7 +300,7 @@ async function inboxTests(browser, errors){
     const e = db1.entries[0];
     ok(e && e.src === 'supperboard' && e.sbId === SAMPLE.id && e.meal === 'dinner' && e.exact === false && e.reviewed === true, 'entry has src supperboard, sbId, meal, exact false, reviewed true');
     const it = e && e.items[0];
-    ok(it && it.kcal === 912 && it.protein === 57 && it.carbs === 9 && it.fat === 74 && it.portion === '1½ of 4 servings' && it.kind === 'food', 'item numbers and portion "1½ of 4 servings"');
+    ok(it && it.kcal === 912 && it.protein === 57 && it.carbs === 9 && it.fat === 74 && it.portion === '1½ servings (recipe makes 4)' && it.kind === 'food', 'item numbers and portion "1½ servings (recipe makes 4)"');
     ok(Array.isArray(db1.kv.sbImported) && db1.kv.sbImported.includes(SAMPLE.id), 'the id is saved in the kv store (sbImported)');
 
     console.log('Pasting the same one again');
@@ -338,7 +338,7 @@ async function inboxTests(browser, errors){
     await page.click('#mn-add');
     await page.waitForTimeout(300);
     const db2 = await dbRead(page), man = db2.entries.find(x => x.sbId === NONUM.id);
-    ok(man && man.src === 'supperboard' && man.exact === false && man.items[0].kcal === 310 && man.items[0].portion === '2 of 6 servings' && man.title === NONUM.name && man.meal === 'lunch', 'the manual one is saved as a Supper Board entry (kcal 310, "2 of 6 servings", lunch)');
+    ok(man && man.src === 'supperboard' && man.exact === false && man.items[0].kcal === 310 && man.items[0].portion === '2 servings (recipe makes 6)' && man.title === NONUM.name && man.meal === 'lunch', 'the manual one is saved as a Supper Board entry (kcal 310, "2 servings (recipe makes 6)", lunch)');
     ok(db2.kv.sbImported.includes(NONUM.id), 'and its id is in sbImported');
     await paste(text(NONUM));
     await page.waitForSelector('#sheet-panel .err');

@@ -336,11 +336,14 @@ label.primary,label.btn,label.linkish{cursor:pointer}
 
 /* forms */
 .tgrid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,9.5rem),1fr));gap:10px}
-.tgrid3{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px}
+.tgrid3{display:grid;grid-template-columns:repeat(auto-fit,minmax(7.5rem,1fr));gap:8px}
 .fld{display:flex;flex-direction:column;gap:5px;font-size:.7647rem;font-weight:700;min-width:0}
 .fld .in{display:flex;align-items:center;gap:6px}
 .fld input,.fld textarea,.fld select{border:2px solid var(--line);border-radius:10px;padding:10px;background:var(--paper);color:var(--ink);font-weight:500;font-size:.9412rem;width:100%;min-width:0}
 .fld textarea{min-height:84px;resize:vertical}
+.fld input[type=date],.fld input[type=time],input[type=date],input[type=time]{display:block;width:100%;min-width:0;max-width:100%;box-sizing:border-box;
+  -webkit-appearance:none;appearance:none;min-height:2.75rem;line-height:1.2;text-align:left}
+input[type=date]::-webkit-date-and-time-value,input[type=time]::-webkit-date-and-time-value{min-width:0;text-align:left;margin:0}
 .fld input.bad{border-color:var(--warn)} .ferr{color:var(--warn);font-size:.8rem;font-weight:600;grid-column:1/-1}
 .fld input:focus,.fld textarea:focus,.fld select:focus{border-color:var(--ink);outline:none}
 .fld .u{font-weight:600;color:var(--muted);white-space:nowrap}
@@ -451,6 +454,8 @@ details.more[open] summary{margin-bottom:10px}
   max-width:calc(100% - 32px);
   box-shadow:0 8px 24px var(--shadow)
 }
+.toast span{display:-webkit-box;-webkit-box-orient:vertical;-webkit-line-clamp:2;line-clamp:2;overflow:hidden;overflow-wrap:anywhere;min-width:0}
+.toast.multi{border-radius:1rem}
 .toast button{background:var(--paper);color:var(--ink);border:0;border-radius:999px;padding:6px 14px;min-height:44px;min-width:44px;font-weight:800;flex:none}
 body.locked .toast{bottom:auto;top:calc(8px + env(safe-area-inset-top,0px))}
 body.locked .sh-panel{max-height:min(92%,calc(100% - 5.5rem - env(safe-area-inset-top,0px)))}
@@ -901,7 +906,7 @@ function afterCutoff(t){
 // ===================================================================
 // totals and targets
 // ===================================================================
-// ===== checking restored and stored data (night 2 review #2, #12). Odd values are fixed; good ones and unknown fields are kept as they were.
+// ===== checking restored and stored data. Odd values are fixed; good ones and unknown fields are kept as they were.
 // a number (or numeric string) from 0 up to a sane cap per item, for 1×; anything else is 0
 const NUM_MAX = { kcal: 50000, protein: 5000, carbs: 5000, fat: 5000, fiber: 5000, sugar: 5000, sodium: 100000, caffeine: 10000, ml: 20000, std: 100 };
 const ITEM_NUM = [...NUTR, 'ml', 'std'];
@@ -2279,11 +2284,13 @@ function renderSheet(first){
 }
 const head = (title, closable = true) => `<div class="sh-head"><h2 id="sheet-title">${esc(title)}</h2>${closable ?
   `<button type="button" class="x" data-act="close" id="sh-close" aria-label="Close">✕</button>` : ''}</div>`;
+const SLOW_READ_MS = 30000; // a live read this slow offers to move to the queue
 function startTicker(){
   stopTicker();
   ticker = setInterval(() => {
     const el = $('#rd-secs');
     if (el && S.sheet && S.sheet.started) el.textContent = Math.floor((Date.now() - S.sheet.started) / 1000) + 's';
+    if (S.sheet && S.sheet.kind === 'reading' && !S.sheet.slow && Date.now() - S.sheet.started >= SLOW_READ_MS){ S.sheet.slow = true; renderSheet(); }
   }, 1000);
 }
 function stopTicker(){ if (ticker){ clearInterval(ticker); ticker = null; } }
@@ -2295,6 +2302,8 @@ function readingSheet(R){
     <p class="status" aria-live="polite"><span class="pulse" aria-hidden="true"></span><span>Reading it</span><span class="muted num" ` +
       `id="rd-secs">${Math.floor((Date.now() - R.started) / 1000)}s</span></p>
     <p class="note">This usually takes 10 to 40 seconds.${R.url ? ' The photo is deleted as soon as the numbers come back.' : ''}</p>
+    ${R.slow ? `<p class="note" id="rd-slow" role="status">Taking longer than usual — it will keep trying in the background.</p>` : ''}
+    ${R.slow && R.job ? `<button type="button" class="primary" data-act="readBg" id="rd-bg">Move it to the queue</button>` : ''}
     <button type="button" class="btn" data-act="stopRead" id="rd-stop" data-autofocus>Stop</button>`;
 }
 // the editor: a new entry to check over, or an existing one to change
@@ -2313,8 +2322,9 @@ function itemRow(it, i, R){
     <div class="ihead"><span class="iname">${kindTag ? `<span class="kind">${kindTag}</span>` : ''}${esc(it.name)}${it.mine ?
       '<span class="mine">your numbers</span>' : ''}</span><span class="ikcal num" id="ik-${i}">${fmt(x.kcal)}</span></div>
     <div class="isub num" id="is-${i}">${sub}</div>
+    <div class="note mhint" id="mh-${i}">Scales what you logged</div>
     <div class="iact">
-      <div class="mults" role="group" aria-label="How much of the ${esc(it.name)}">${MULTS.map((m, k) =>
+      <div class="mults" role="group" aria-label="Scale what you logged of the ${esc(it.name)}">${MULTS.map((m, k) =>
         `<button type="button" class="m" data-act="mult" data-i="${i}" data-v="${k}" aria-pressed="${same(it.mult,
         m)}" id="m-${i}-${k}">${multLabel(m)}</button>`).join('')}</div>
       <button type="button" class="ghost sm" data-act="editItem" data-i="${i}" id="ed-${i}" aria-expanded="${R.editing === i}">${R.editing === i ? 'Done' : 'Edit'}</button>
@@ -2517,9 +2527,13 @@ function describeSheet(R){
       <div class="tgrid">${f('kcal', 'Calories', 'decimal')}${f('protein', 'Protein (g)', 'decimal')}${f('carbs', 'Carbs (g)',
         'decimal')}${f('fat', 'Fat (g)', 'decimal')}${ex ? f('fiber', 'Fiber (g)', 'decimal') + f('sugar', 'Sugar (g)', 'decimal') + f('sodium',
         'Sodium (mg)', 'decimal') : ''}${S.settings.caffeine ? f('caffeine', 'Caffeine (mg)', 'decimal') : ''}</div>
-      <div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
+      ${R.sb ? '' : `<label class="check" for="mn-drink"><input type="checkbox" id="mn-drink" data-act="manualDrink"${m.drink ? ' checked' : ''}> This is a drink</label>
+      ${m.drink ? `<label class="fld" for="mn-amt"><span>How much?</span><span class="in"><input id="mn-amt" data-mf="amt" inputmode="decimal" autocomplete="off" ` +
+        `value="${esc(m.amt || '')}" aria-describedby="mn-amtnote"><span class="u">${esc(S.settings.unit)}</span></span></label>
+      <p class="note" id="mn-amtnote">A plain number is ${esc(S.settings.unit)}. You can also type 500 ml, 1 L, 16 oz or 2 cups. It counts toward your water.</p>` : ''}`}
+      ${m.drink && !R.sb ? '' : `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
         `<button type="button" class="chip" data-act="manualMeal" data-v="${k}" aria-pressed="${R.meal === k}" ` +
-        `id="mm-${k}">${l}</button>`).join('')}</div>
+        `id="mm-${k}">${l}</button>`).join('')}</div>`}
       ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
       ${swapNote(R)}<button type="button" class="primary" data-act="addManual" id="mn-add">Add to ${esc(dayWord(R.sb ? R.sb.date : R.date || S.date))}</button>
       ${R.sb ? '' : S.apiKey ? `<button type="button" class="linkish" data-act="aiMode" id="mn-ai">Describe it instead</button>` :
@@ -2750,7 +2764,18 @@ Suggest 4 snacks that fit what's left and suit the time of day. Put foods this p
 async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces }){
   date = date || S.date;
   const url = blob ? URL.createObjectURL(blob) : null;
-  openSheet({ kind: 'reading', title: mode === 'label' ? 'Reading the label' : blob ? 'Reading your photo' : 'Reading your description', url, text, started: Date.now() });
+  // "Move it to the queue" on a slow read: the photo or words, day, time and meal go to the saved reads, which keep trying in the background
+  const job = { moved: false, move: async () => {
+    job.moved = true;
+    if (readCtl){ try { readCtl.abort(); } catch (e){} readCtl = null; }
+    closeSheet();
+    if (url) URL.revokeObjectURL(url);
+    const id = await queueRead({ kind: blob ? 'photo' : 'text', mode: mode || 'meal', blob, text, caption, date, t, meal });
+    if (id && replaces) takeOut(replaces);
+    toast(id ? "Saved. It'll be read in the background." : "Couldn't save that. Try again.");
+  } };
+  openSheet({ kind: 'reading', title: mode === 'label' ? 'Reading the label' : blob ? 'Reading your photo' : 'Reading your description', url, text, started: Date.now(),
+    job: sb ? null : job });
   startTicker();
   readCtl = new AbortController();
   try {
@@ -2786,6 +2811,7 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces 
       openNewEdit({ ...r, caption }, blob ? 'photo' : 'text', date, { deleted: !!blob, sb, replaces }, { t, meal });
     }
   } catch (e){
+    if (job.moved) return;
     stopTicker(); readCtl = null;
     if (url) URL.revokeObjectURL(url);
     if (sb) return sbBack(sb, e && e.kind === 'cancel' ? '' : errText(e && e.kind ? e : { kind: 'api' }));
@@ -2998,7 +3024,12 @@ function restoreText(text){
   render(); processQueue();
   return true;
 }
-function csvCell(v){ const s = String(v == null ? '' : v); return /[",\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s; }
+// a text cell that a spreadsheet could read as a formula (= + - @, or a tab or return first) gets a ' in front; numbers stay numbers
+function csvCell(v){
+  let s = String(v == null ? '' : v);
+  if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
+  return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
 function csvEntries(){
   const rows = [['Date', 'Time', 'Meal', 'Entry', 'Item', 'Portion', 'Amount', 'Calories', 'Protein (g)', 'Carbs (g)', 'Fat (g)', 'Fiber (g)',
     'Sugar (g)', 'Sodium (mg)', 'Caffeine (mg)', 'Volume (ml)', 'Counts as water (ml)', 'Standard drinks', 'Source', 'Exact', 'Caption']];
@@ -3090,6 +3121,8 @@ function toast(msg, undo){
   const el = $('#toast');
   el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button" data-act="undo" id="toast-undo">Undo</button>' : ''}`;
   el.hidden = false; S.undo = undo || null;
+  const sp = el.firstElementChild, lh = parseFloat(getComputedStyle(sp).lineHeight) || parseFloat(getComputedStyle(sp).fontSize) * 1.3;
+  el.classList.toggle('multi', sp.getBoundingClientRect().height > lh * 1.5);
   clearTimeout(toastT);
   toastT = setTimeout(() => { el.hidden = true; S.undo = null; }, undo ? 6000 : msg.length > 70 ? 5500 : 3200);
 }
@@ -3111,7 +3144,7 @@ function sbFrac(n){
 }
 const sbPortion = (p, n) => {
   const x = Math.round(n * 100) / 100, s = sbFrac(x);
-  return p.recipeServings ? `${s} of ${sbFrac(p.recipeServings)} servings` : `${s} ${x > 1 ? 'servings' : 'serving'}`;
+  return `${s} ${x > 1 ? 'servings' : 'serving'}${p.recipeServings ? ` (recipe makes ${sbFrac(p.recipeServings)})` : ''}`;
 };
 // checks one payload; returns { p } (cleaned, unknown fields dropped) or { error: 'version' | 'bad' }
 function sbValidate(raw){
@@ -3129,7 +3162,7 @@ function sbValidate(raw){
     perServing: null, ingredients: [], addOnProtein: 0 };
   const ps = raw.perServing;
   if (ps && typeof ps === 'object' && rng(ps.kcal, 5000)){
-    const g = v => (rng(v, 1000) ? v : 0);
+    const g = v => (rng(v, 1000) ? v : null); // a macro Supper Board couldn't read stays null: the sheet says "not sent" and it logs as 0
     p.perServing = { kcal: ps.kcal, protein: g(ps.protein), carbs: g(ps.carbs), fat: g(ps.fat) };
   }
   if (Array.isArray(raw.ingredients)) p.ingredients = raw.ingredients.filter(x => typeof x === 'string' && x.trim()).slice(0, 60).map(x => x.replace(/\s+/g, ' ').trim().slice(0, 200));
@@ -3137,6 +3170,8 @@ function sbValidate(raw){
   return { p };
 }
 const sbDate = p => p.date > todayKey() ? todayKey() : p.date;
+// the day this meal is going on: the plan day unless you picked Today in the review sheet
+const sbDay = R => R.day || sbDate(R.p);
 const sbSeen = id => S.sbImported.includes(id) || [...S.days.values()].some(d => d.entries.some(e => e.sbId === id));
 function sbMark(id){ if (!S.sbImported.includes(id)){ S.sbImported = [...S.sbImported, id].slice(-500); saveKV('sbImported', S.sbImported); } }
 function sbUnmark(id){ if (S.sbImported.includes(id)){ S.sbImported = S.sbImported.filter(x => x !== id); saveKV('sbImported', S.sbImported); } }
@@ -3149,9 +3184,9 @@ function sbItem(p, n, addOn, name){
     kind: 'food',
     ml: 0,
     kcal: Math.round((ps.kcal + (addOn ? p.addOnProtein * 4 : 0)) * n),
-    protein: r1((ps.protein + (addOn ? p.addOnProtein : 0)) * n),
-    carbs: r1(ps.carbs * n),
-    fat: r1(ps.fat * n)
+    protein: r1(((ps.protein || 0) + (addOn ? p.addOnProtein : 0)) * n),
+    carbs: r1((ps.carbs || 0) * n),
+    fat: r1((ps.fat || 0) * n)
   };
 }
 function sbDescribeText(p, n){
@@ -3225,7 +3260,7 @@ function sbBanner(){
 function sbReview(){
   const it = S.sbQ[0]; if (!it) return;
   delete it.later;
-  openSheet({ kind: 'sb', item: it, p: it.p, source: it.source, name: it.p.name, meal: it.p.meal, servings: String(it.p.servingsEaten), addOn: false, error: '' });
+  openSheet({ kind: 'sb', item: it, p: it.p, source: it.source, name: it.p.name, meal: it.p.meal, servings: String(it.p.servingsEaten), addOn: false, day: sbDate(it.p), error: '' });
 }
 // move on after one is dealt with
 function sbNext(){ if (S.sbQ.length && !S.sbQ[0].later) sbReview(); else if (S.sheet) closeSheet(); }
@@ -3253,11 +3288,13 @@ function sbBack(sb, msg){
 const sbServ = R => amountIn(R.servings, 'count');
 // what the totals box says when the servings can't be used
 const sbServMsg = R => `<span>${esc(String(R.servings || '').trim() && sbServ(R).err || 'Servings: a number above 0, up to 20.')}</span>`;
+const sbG = v => (v == null ? 'not sent' : fmt1(v));
 function sbTotals(R){
   const n = sbServ(R).n, p = R.p;
   if (!p.perServing || !(n > 0 && n <= 20)) return '';
   const it = sbItem(p, n, R.addOn, R.name);
-  return `<b class="num">${fmt(it.kcal)} cal</b><span class="num">Protein ${fmt1(it.protein)} g · Carbs ${fmt1(it.carbs)} g · Fat ${fmt1(it.fat)} g</span>`;
+  const g = (k, v) => (p.perServing[k] == null && !(k === 'protein' && R.addOn) ? 'not sent' : `${fmt1(v)} g`);
+  return `<b class="num">${fmt(it.kcal)} cal</b><span class="num">Protein ${g('protein', it.protein)} · Carbs ${g('carbs', it.carbs)} · Fat ${g('fat', it.fat)}</span>`;
 }
 function sbRefresh(){
   const R = S.sheet; if (!R || R.kind !== 'sb') return;
@@ -3266,15 +3303,17 @@ function sbRefresh(){
 }
 function sbSheet(R){
   const p = R.p, ps = p.perServing, more = S.sbQ.length - 1, sub = p.recipeServings ? ` · the recipe makes ${sbFrac(p.recipeServings)}` : '';
-  const n = sbServ(R).n, day = sbDate(p);
+  const n = sbServ(R).n, day = sbDay(R), plan = sbDate(p);
   return `${head('From Supper Board' + (more > 0 ? ` (${more} more waiting)` : ''))}
     <label class="fld" for="sb-name"><span>Name</span><input id="sb-name" data-bind="name" value="${esc(R.name)}" maxlength="80"></label>
     <label class="fld" for="sb-serv"><span>Servings you ate${esc(sub)}</span><input id="sb-serv" data-bind="servings" inputmode="decimal" autocomplete="off" value="${esc(R.servings)}"></label>
-    ${day !== todayKey() ? `<p class="note">This one goes on <b>${esc(dayWord(day))}</b>.</p>` : ''}
+    ${plan !== todayKey() ? `<div class="chips" role="group" aria-label="Which day">${[todayKey(), plan].map((k, i) =>
+      `<button type="button" class="chip" data-act="sbDay" data-v="${k}" aria-pressed="${day === k}" id="sbd-${i ? 'plan' : 'today'}">${esc(i ? dateLabel(k) : 'Today')}</button>`).join('')}</div>
+    <p class="note" id="sb-daynote">This one goes on <b>${esc(dayWord(day))}</b>.</p>` : ''}
     <div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
       `<button type="button" class="chip" data-act="sbMeal" data-v="${k}" aria-pressed="${R.meal === k}" id="sbm-${k}">${l}</button>`).join('')}</div>
     ${ps ? `<div class="tot" id="sb-tot" aria-live="polite">${sbTotals(R) || sbServMsg(R)}</div>
-      <p class="note num">Per serving: ${fmt(ps.kcal)} cal · P ${fmt1(ps.protein)} · C ${fmt1(ps.carbs)} · F ${fmt1(ps.fat)}</p>
+      <p class="note num">Per serving: ${fmt(ps.kcal)} cal · P ${sbG(ps.protein)} · C ${sbG(ps.carbs)} · F ${sbG(ps.fat)}</p>
       ${p.addOnProtein ? `<label class="check" for="sb-addon"><input type="checkbox" id="sb-addon" data-bind="addOn"${R.addOn ? ' checked' :
         ''}> Add the protein add-on (about +${fmt1(p.addOnProtein)} g protein and ${fmt(p.addOnProtein * 4)} cal each)</label>` : ''}`
     : `<p class="note">Supper Board didn't send numbers for this one. ${S.apiKey ?
@@ -3297,7 +3336,7 @@ function sbReadServings(R){
 function sbAdd(){
   const R = S.sheet, p = R.p; if (!p.perServing) return;
   const n = sbReadServings(R); if (!n) return;
-  const name = (R.name || '').trim().slice(0, 80) || p.name, date = sbDate(p);
+  const name = (R.name || '').trim().slice(0, 80) || p.name, date = sbDay(R);
   const e = makeEntry(date, 'meal', [sbItem(p, n, R.addOn, name)], { title: name, meal: R.meal, src: 'supperboard', sbId: p.id, exact: false, reviewed: true });
   addEntry(date, e, true);
   sbDone(p.id);
@@ -3310,7 +3349,7 @@ function sbEstimate(){
   const R = S.sheet, p = R.p, n = sbReadServings(R); if (!n) return;
   if (navigator.onLine === false){ R.error = "You're offline. Try again when you're back online, or enter the numbers yourself."; renderSheet(); return; }
   const text = sbDescribeText({ ...p, name: (R.name || '').trim() || p.name }, n);
-  readNow({ text, caption: '', mode: 'meal', date: sbDate(p), meal: R.meal, sb: { p: { ...p, name: (R.name || '').trim().slice(0, 80) || p.name }, source: R.source, item: R.item, servings: n } });
+  readNow({ text, caption: '', mode: 'meal', date: sbDay(R), meal: R.meal, sb: { p: { ...p, name: (R.name || '').trim().slice(0, 80) || p.name }, source: R.source, item: R.item, servings: n } });
 }
 function sbManual(){
   const R = S.sheet, p = R.p, ps = sbServ(R).n, n = ps > 0 && ps <= 20 ? ps : p.servingsEaten;
@@ -3321,7 +3360,7 @@ function sbManual(){
     error: '',
     meal: R.meal,
     manual: { name: (R.name || '').trim().slice(0, 80) || p.name },
-    sb: { p, source: R.source, item: R.item, date: sbDate(p), servings: n }
+    sb: { p, source: R.source, item: R.item, date: sbDay(R), servings: n }
   });
 }
 // the entry is in the day (so it already counts as a duplicate). Once the day is stored, and if it wasn't undone meanwhile,
@@ -3620,6 +3659,7 @@ document.addEventListener('click', ev => {
     case 'manualMode': R.mode = 'manual'; R.error = ''; renderSheet(true); break;
     case 'aiMode': R.mode = 'ai'; R.error = ''; renderSheet(true); break;
     case 'manualMeal': R.meal = b.dataset.v; renderSheet(); break;
+    case 'manualDrink': R.manual.drink = !R.manual.drink; renderSheet(); break;
     case 'readText': {
       const text = (R.text || '').trim();
       if (!text){ R.error = 'Type what you ate or drank first.'; renderSheet(); break; }
@@ -3637,11 +3677,20 @@ document.addEventListener('click', ev => {
       if (!String(m.name || '').trim()){ R.error = 'Give it a name.'; renderSheet(); break; }
       const badK = NUTR.find(k => isNaN(n(k)));
       if (badK){ R.error = nutrIn(badK, m[badK]).err; renderSheet(); break; }
-      if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ R.error = 'Enter at least the calories.'; renderSheet(); break; }
-      const it = { name: m.name.trim().slice(0, 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : '', kind: 'food', ml: 0 };
+      const drink = !R.sb && !!m.drink;
+      let ml = 0;
+      if (drink){
+        const a = amountIn(m.amt, 'vol', S.settings.unit);
+        if (!String(m.amt || '').trim() || isNaN(a.n) || !(a.n > 0)){ R.error = String(m.amt || '').trim() && a.err ? a.err : 'How much is the drink? Like 12 oz or 350 ml.'; renderSheet(); break; }
+        if (a.n > 5000){ R.error = "That's more than 5 liters. Check the amount."; renderSheet(); break; }
+        ml = Math.round(a.n);
+      } else if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ R.error = 'Enter at least the calories.'; renderSheet(); break; }
+      const it = { name: m.name.trim().slice(0, 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : drink ? waterText(ml) : '', kind: drink ? 'drink' : 'food', ml };
+      if (drink) it.dtype = 'other';
       for (const k of NUTR) it[k] = n(k);
       const date = R.sb ? R.sb.date : R.date || S.date, sb = R.sb, old = R.replaces;
-      const e = makeEntry(date, 'meal', [it], { title: it.name.slice(0, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual', exact: !sb, reviewed: true });
+      const e = makeEntry(date, drink ? 'drink' : 'meal', [it], { title: it.name.slice(0, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual', exact: !sb, reviewed: true });
+      if (drink) delete e.meal;
       if (R.t) e.t = R.t;
       if (sb){ e.sbId = sb.p.id; sbDone(sb.p.id); }
       closeSheet(); addEntry(date, e, true);
@@ -3742,6 +3791,7 @@ document.addEventListener('click', ev => {
 
     // the editor
     case 'stopRead': if (readCtl) readCtl.abort(); break;
+    case 'readBg': if (R.job) R.job.move(); break;
     case 'close': closeSheet(); break;
     case 'mult': R.draft.items[i].mult = MULTS[+b.dataset.v]; renderSheet(); break;
     case 'editItem': R.editing = R.editing === i ? -1 : i; renderSheet(); break;
@@ -3973,6 +4023,7 @@ document.addEventListener('click', ev => {
     case 'sbReview': sbReview(); break;
     case 'sbClearQ': S.sbHide = true; render(); break; // hides the banner for this session only; the meals stay queued
     case 'sbMeal': R.meal = b.dataset.v; renderSheet(); break;
+    case 'sbDay': R.day = b.dataset.v; renderSheet(); break;
     case 'sbAdd': sbAdd(); break;
     case 'sbEstimate': sbEstimate(); break;
     case 'sbManual': sbManual(); break;
