@@ -2159,7 +2159,7 @@ function editSheet(R){
     ${R.deleted ? `<p class="gone">Photo deleted. Only the description and numbers are kept.</p>` : ''}
     <label class="fld" for="ed-title"><span>Name</span><input id="ed-title" data-bind="title" value="${esc(d.title)}" maxlength="40"></label>
     ${d.desc ? `<p class="desc">${esc(d.desc)}</p>` : ''}
-    ${d.note && !d.exact ? `<p class="hint ${d.confidence || 'medium'}"><b>${conf}</b> ${esc(d.note)}</p>` : d.note ? `<p class="hint">${esc(d.note)}</p>` : ''}
+    ${d.note && !d.exact ? `<p class="hint ${['high', 'low'].includes(d.confidence) ? d.confidence : 'medium'}"><b>${conf}</b> ${esc(d.note)}</p>` : d.note ? `<p class="hint">${esc(d.note)}</p>` : ''}
     <div class="items">${d.items.map((it, i) => itemRow(it, i, R)).join('') || `<p class="muted">No items. Add one below.</p>`}</div>
     <button type="button" class="linkish" data-act="addItem" id="addItem">+ Add an item with my own numbers</button>
     ${S.apiKey ? `<div class="addrow"><input id="ed-fix" data-bind="fix" placeholder="Something off? e.g. “cooked in butter, I ate half”" ` +
@@ -2734,6 +2734,7 @@ function normEntry(e, date){
   const t = typeof o.t === 'string' && o.t.trim() ? Number(o.t) : o.t;
   o.t = goodT(t) ? t : noonOf(date);
   if (typeof o.title !== 'string') o.title = o.items[0] ? o.items[0].name : 'Entry';
+  if ('confidence' in o && !['high', 'medium', 'low'].includes(o.confidence)) o.confidence = 'medium';
   return o;
 }
 function hash32(str){ let h = 0x811c9dc5; for (let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); }
