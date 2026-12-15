@@ -733,7 +733,9 @@ async function loadAll(){
   try { await repairDays(bad); } catch (e){}
   const kv = Object.fromEntries(await idbAll('kv'));
   if (kv.settings) S.settings = mergeSettings(kv.settings);
-  S.saved = Array.isArray(kv.saved) ? kv.saved : [];
+  // a bad one-tap meal or remembered food (from an old restore) is repaired here and saved back, so Today and Settings keep working
+  S.saved = normSavedList(kv.saved);
+  if (Array.isArray(kv.saved) && JSON.stringify(S.saved) !== JSON.stringify(kv.saved)) saveKV('saved', S.saved);
   // one-time top-up: standard foods saved before they had sodium get it, only where the user's copy has no sodium value at all
   try {
     let fixed = false;
@@ -742,7 +744,8 @@ async function loadAll(){
         if (it && typeof it === 'object' && sd && (it.sodium === undefined || it.sodium === null) && it.name === std.items[i].name){ it.sodium = sd; fixed = true; } }); }
     if (fixed) saveKV('saved', S.saved);
   } catch (e){}
-  S.foods = kv.foods && typeof kv.foods === 'object' ? kv.foods : {};
+  S.foods = normFoods(kv.foods);
+  if (kv.foods != null && JSON.stringify(S.foods) !== JSON.stringify(kv.foods)) saveKV('foods', S.foods);
   S.meta = kv.meta && typeof kv.meta === 'object' ? kv.meta : {};
   S.apiKey = typeof kv.secret === 'string' ? kv.secret : '';
   S.sbImported = Array.isArray(kv.sbImported) ? kv.sbImported.filter(x => typeof x === 'string').slice(-500) : [];
@@ -846,7 +849,57 @@ function afterCutoff(t){
 // ===================================================================
 // totals and targets
 // ===================================================================
-function eff(it){ const m = it.mult || 1, o = {}; for (const k of NUTR) o[k] = (+it[k] || 0) * m; o.ml = (+it.ml || 0) * m; o.std = (+it.std || 0) * m; return o; }
+// ===== checking restored and stored data (night 2 review #2, #12). Odd values are fixed; good ones and unknown fields are kept as they were.
+// a number (or numeric string) from 0 up to a sane cap per item, for 1×; anything else is 0
+const NUM_MAX = { kcal: 50000, protein: 5000, carbs: 5000, fat: 5000, fiber: 5000, sugar: 5000, sodium: 100000, caffeine: 10000, ml: 20000, std: 100 };
+const ITEM_NUM = [...NUTR, 'ml', 'std'];
+const toNum = v => { const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(x) ? x : 0; };
+const okNum = (k, v) => typeof v === 'number' && v >= 0 && v <= NUM_MAX[k];
+const fixNum = (k, v) => okNum(k, v) ? v : Math.min(NUM_MAX[k], Math.max(0, toNum(v)));
+function normItem(it){
+  const c = { ...it };
+  for (const k of ITEM_NUM) if (k in c) c[k] = fixNum(k, c[k]);
+  if ('mult' in c && !(typeof c.mult === 'number' && c.mult > 0 && c.mult <= 100)){ const m = Math.min(100, toNum(c.mult)); if (m > 0) c.mult = m; else delete c.mult; }
+  if (typeof c.name !== 'string') c.name = c.name == null ? 'Item' : String(c.name);
+  if (c.portion != null && typeof c.portion !== 'string') c.portion = String(c.portion);
+  return c;
+}
+const normItems = items => Array.isArray(items) ? items.filter(isObj).map(normItem) : [];
+const SAFE_KEY = k => k !== '__proto__' && k !== 'constructor' && k !== 'prototype';
+// a one-tap meal the app can show, tap and remove: string id and title, items checked like an entry's
+function normSaved(m){
+  if (!isObj(m)) return null;
+  const o = { ...m };
+  o.items = normItems(m.items);
+  if (typeof o.title !== 'string' || !o.title.trim()) o.title = typeof m.title === 'number' ? String(m.title) : o.items[0] ? o.items[0].name : 'One-tap meal';
+  if (typeof o.id !== 'string' || !o.id) o.id = typeof m.id === 'number' && Number.isFinite(m.id) ? String(m.id) : 's' + hash32(o.title + '|' + JSON.stringify(o.items));
+  if (!['meal', 'drink', 'water'].includes(o.type)) o.type = o.items.length ? typeOf(o.items) : 'meal';
+  if (o.desc != null && typeof o.desc !== 'string') o.desc = String(o.desc);
+  return o;
+}
+function normSavedList(list){ const seen = new Set(); return (Array.isArray(list) ? list : []).map(normSaved).filter(m => m && !seen.has(m.id) && seen.add(m.id)); }
+// a remembered food ("your numbers"): an object with a string name and numeric nutrients
+function normFood(f, k){
+  if (!isObj(f)) return null;
+  const o = { ...f };
+  if (typeof o.name !== 'string' || !o.name.trim()) o.name = typeof f.name === 'number' ? String(f.name) : String(k);
+  for (const n of [...NUTR, 'ml']) if (n in o) o[n] = fixNum(n, o[n]);
+  if (o.portion != null && typeof o.portion !== 'string') o.portion = String(o.portion);
+  if ('kind' in o && !['food', 'drink', 'water'].includes(o.kind)) delete o.kind;
+  if ('updated' in o && !(typeof o.updated === 'number' && Number.isFinite(o.updated))) o.updated = 0;
+  return o;
+}
+function normFoods(obj){
+  const out = {};
+  if (isObj(obj)) for (const [k, f] of Object.entries(obj)){ const g = SAFE_KEY(k) && normFood(f, k); if (g) out[k] = g; }
+  return out;
+}
+// a negative number never counts (it would subtract from a day); a non-number counts as 0
+function eff(it){
+  const m = +it.mult > 0 ? +it.mult : 1, o = {}, v = x => Math.max(0, +x || 0);
+  for (const k of NUTR) o[k] = v(it[k]) * m;
+  o.ml = v(it.ml) * m; o.std = v(it.std) * m; return o;
+}
 function hydration(it){
   if (it.kind === 'water') return eff(it).ml;
   if (it.kind !== 'drink' || !S.settings.countDrinks || it.alcohol) return 0;
@@ -854,13 +907,15 @@ function hydration(it){
 }
 function sumItems(items){
   const t = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0, caffeine: 0, water: 0, plain: 0, fromDrinks: 0, drinks: 0, alc: 0, std: 0 };
-  for (const it of items || []){
+  for (const it of Array.isArray(items) ? items : []){
+    if (!isObj(it)) continue;
     const x = eff(it);
     for (const k of NUTR) t[k] += x[k];
     const h = hydration(it);
     t.water += h;
     if (it.kind === 'water') t.plain += h; else t.fromDrinks += h;
-    if (it.kind === 'drink'){ t.drinks += it.mult || 1; if (it.alcohol){ t.alc += it.mult || 1; t.std += x.std; } }
+    const m = +it.mult > 0 ? +it.mult : 1;
+    if (it.kind === 'drink'){ t.drinks += m; if (it.alcohol){ t.alc += m; t.std += x.std; } }
   }
   return t;
 }
@@ -1591,7 +1646,7 @@ function logView(date){
   const groups = [];
   const kcalOf = list => list.reduce((a, e) => a + sumItems(e.items).kcal, 0);
   for (const [k, l] of MEALS){
-    const list = all.filter(e => e.type === 'meal' && (e.meal || 'snack') === k);
+    const list = all.filter(e => e.type === 'meal' && (MEALS.some(([m]) => m === e.meal) ? e.meal : 'snack') === k); // an unknown meal shows under Snacks
     if (list.length) groups.push(`<div class="group"><div class="ghead"><span>${l}</span><span class="num">${fmt(kcalOf(list))} cal</span></div>${list.map(entryRow).join('')}</div>`);
   }
   const drinks = all.filter(e => e.type === 'drink');
@@ -1725,7 +1780,7 @@ function statsView(){
     step: st.unit === 'ml' ? 1000 : 32
   })}
     <div class="stats">${stat(waterText(A.avg('water')), 'a day', delta(A.avg('water') / (st.unit === 'ml' ? 1 : OZ),
-      prev(P.avg('water') / (st.unit === 'ml' ? 1 : OZ)), ` ${st.unit}`, 'up'))}${stat(`${A.waterOK} of ${A.basis.length}`,
+      prev(P.avg('water') / (st.unit === 'ml' ? 1 : OZ)), ` ${st.unit === 'ml' ? 'ml' : 'oz'}`, 'up'))}${stat(`${A.waterOK} of ${A.basis.length}`,
       'days you hit your goal')}${stat(`${fromPct}%`, 'came from other drinks')}${stat(String(waterStreak()), 'day goal streak')}</div></section>`);
   const alcCal = A.sum('std') * 98;
   sec.push(`<section class="card"><h2>Alcohol</h2>
@@ -1842,7 +1897,7 @@ const sw = (act, on, label, sub, id) => `<div class="toggle"><span class="tl2">$
   ''}</span><button type="button" class="switch" role="switch" data-act="${act}" id="${id}" aria-checked="${!!on}" aria-label="${esc(label)}">` +
   `</button></div>`;
 const nfield = (id, label, val, unit, attrs = '') => `<label class="fld" for="${id}"><span>${label}</span><span class="in"><input id="${id}" ` +
-  `data-set="${id}" inputmode="decimal" autocomplete="off" value="${esc(val)}" ${attrs}>${unit ? `<span class="u">${unit}</span>` :
+  `data-set="${id}" inputmode="decimal" autocomplete="off" value="${esc(val)}" ${attrs}>${unit ? `<span class="u">${esc(unit)}</span>` :
   ''}</span></label>`;
 function settingsView(){
   const st = S.settings;
@@ -1983,7 +2038,7 @@ function helperPanel(){
   const h = S.settings.helper, r = helperCalc(h), sel = (id, opts, v) => `<select id="${id}" data-help="${id}">${opts.map(([k, l]) =>
     `<option value="${k}"${String(v) === String(k) ? ' selected' : ''}>${esc(l)}</option>`).join('')}</select>`;
   const hf = (id, label, val, unit) => `<label class="fld" for="h-${id}"><span>${label}</span><span class="in"><input id="h-${id}" ` +
-    `data-help="${id}" inputmode="decimal" autocomplete="off" value="${esc(val)}"><span class="u">${unit}</span></span></label>`;
+    `data-help="${id}" inputmode="decimal" autocomplete="off" value="${esc(val)}"><span class="u">${esc(unit)}</span></span></label>`;
   return `<details class="more" id="helper"${S.helperOpen ? ' open' : ''}><summary>Target helper</summary>
     <div class="acts">
       <div class="tgrid"><label class="fld" for="h-sex"><span>Sex</span>${sel('h-sex', [['male', 'Male'], ['female', 'Female']],
@@ -2112,7 +2167,7 @@ function stopTicker(){ if (ticker){ clearInterval(ticker); ticker = null; } }
 
 function readingSheet(R){
   return `${head(R.title, false)}
-    ${R.url ? `<img class="preview" src="${R.url}" alt="The photo Claude is reading">` : ''}
+    ${R.url ? `<img class="preview" src="${esc(R.url)}" alt="The photo Claude is reading">` : ''}
     ${R.text ? `<p class="desc">“${esc(R.text)}”</p>` : ''}
     <p class="status" aria-live="polite"><span class="pulse" aria-hidden="true"></span><span>Reading it</span><span class="muted num" ` +
       `id="rd-secs">${Math.floor((Date.now() - R.started) / 1000)}s</span></p>
@@ -2361,7 +2416,7 @@ function drinksSheet(){
 function waterSheet(R){
   return `${head('Add water')}
     <label class="fld" for="wo-amt"><span>How much?</span><span class="in"><input id="wo-amt" data-bind="amt" inputmode="decimal" ` +
-      `autocomplete="off" value="${esc(R.amt)}" data-autofocus><span class="u">${S.settings.unit}</span></span></label>
+      `autocomplete="off" value="${esc(R.amt)}" data-autofocus><span class="u">${esc(S.settings.unit)}</span></span></label>
     ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
     <button type="button" class="primary" data-act="addWaterOther" id="wo-add">Add water</button>`;
 }
@@ -2370,7 +2425,7 @@ function waterSheet(R){
 function coachSheet(R){
   const r = remaining(S.date);
   const modes = [['fit', 'Can I?'], ['howmuch', 'How much?'], ['menu', 'Menu'], ['snack', 'Snack']];
-  const thumbs = R.photos.length ? `<div class="thumbs">${R.photos.map((p, i) => `<img src="${p.url}" alt="Photo ${i + 1}">`).join('')}<button ` +
+  const thumbs = R.photos.length ? `<div class="thumbs">${R.photos.map((p, i) => `<img src="${esc(p.url)}" alt="Photo ${i + 1}">`).join('')}<button ` +
     `type="button" class="ghost sm" data-act="coachClear" id="coachClear">Clear photos</button></div>` : '';
   let body = '';
   if (R.mode === 'fit' || R.mode === 'howmuch'){
@@ -2406,7 +2461,7 @@ function coachResult(R){
   const res = R.result;
   if (R.resMode === 'fit' || R.resMode === 'howmuch'){
     const t = sumItems(res.items), m = Math.max(0.1, Math.min(4, res.mult || 1));
-    const v = R.resMode === 'fit' ? res.verdict : 'yes';
+    const v = R.resMode !== 'fit' ? 'yes' : ['yes', 'adjust'].includes(res.verdict) ? res.verdict : 'no'; // a class name: only known values
     const label = R.resMode === 'fit' ? (v === 'yes' ? 'Fits' : v === 'adjust' ? 'Fits with a change' : 'Over your targets') : 'Eat about this much';
     return `<div class="verdict ${v}" id="coachVerdict"><b>${label}</b><span><b style="font:inherit;color:inherit">${esc(res.headline)}</b></span><span>${esc(res.advice)}</span>
       <span class="note num">${esc(res.title)}: ${fmt(t.kcal)} cal · P ${fmt(t.protein)} · C ${fmt(t.carbs)} · F ${fmt(t.fat)}${!same(m, 1) ?
@@ -2648,7 +2703,7 @@ async function askAboutPhoto(file){
 function photoSheet(R){
   const later = !S.apiKey || navigator.onLine === false || S.settings.quick;
   return `${head('Add this photo')}
-    <img class="preview" src="${R.url}" alt="The photo you picked">
+    <img class="preview" src="${esc(R.url)}" alt="The photo you picked">
     <label class="fld" for="ph-text"><span>Describe it, or say how much you ate (optional)</span><textarea id="ph-text" data-bind="text" ` +
       `maxlength="300" placeholder="e.g. homemade lasagna, I had the corner piece and skipped the bread">${esc(R.text)}</textarea></label>
     <div class="fld"><span>How much of it did you eat?</span><div class="chips" role="group" aria-label="How much of it did you ` +
@@ -2719,16 +2774,10 @@ async function saveBackupFile(){
   if (r !== 'cancelled'){ markBackedUp(); toast((r === 'shared' ? 'Backup ready. Save it to Files.' : 'Backup saved.') + unreadNote()); render(); }
 }
 // a restored entry that the app can show, open and delete: odd values are fixed, good ones are left exactly as they were
-const ITEM_NUM = [...NUTR, 'ml', 'std'];
+// (items: normItem clamps numbers to 0..NUM_MAX)
 function normEntry(e, date){
-  const o = { ...e }, n = v => { const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(x) ? x : 0; };
-  o.items = e.items.filter(it => it && typeof it === 'object' && !Array.isArray(it)).map(it => {
-    const c = { ...it };
-    for (const k of ITEM_NUM) if (k in c && !(typeof c[k] === 'number' && Number.isFinite(c[k]))) c[k] = n(c[k]);
-    if ('mult' in c && !(typeof c.mult === 'number' && Number.isFinite(c.mult) && c.mult > 0)){ const m = n(c.mult); if (m > 0) c.mult = m; else delete c.mult; }
-    if (typeof c.name !== 'string') c.name = c.name == null ? 'Item' : String(c.name);
-    return c;
-  });
+  const o = { ...e };
+  o.items = normItems(e.items);
   if (!['meal', 'drink', 'water'].includes(o.type)) o.type = o.items.length && o.items.every(it => ['food', 'drink', 'water'].includes(it.kind)) ? typeOf(o.items) : 'meal';
   if (o.type === 'meal' && !MEALS.some(([k]) => k === o.meal)) o.meal = 'snack';
   const t = typeof o.t === 'string' && o.t.trim() ? Number(o.t) : o.t;
@@ -2762,8 +2811,11 @@ function restoreText(text){
     }
   }
   let nd = 0, ne = 0;
+  // ids already anywhere in the log: an entry moved to another day since the backup must not come back a second time
+  const have = new Set();
+  for (const d of S.days.values()) for (const e of d.entries) have.add(e.id);
   for (const [date, g] of groups){
-    const mine = S.days.get(date), have = new Set(mine ? mine.entries.map(e => e.id) : []);
+    const mine = S.days.get(date);
     const add = g.entries.filter(e => !have.has(e.id) && have.add(e.id));
     if (!add.length && !(g.train != null && (!mine || mine.train == null))) continue;
     if (!mine) nd++;
@@ -2775,7 +2827,7 @@ function restoreText(text){
   let nsv = 0;
   if (Array.isArray(o.saved)){
     const have = new Set(S.saved.map(m => m.id));
-    const add = o.saved.filter(m => m && m.id && !have.has(m.id));
+    const add = normSavedList(o.saved).filter(m => !have.has(m.id));
     if (add.length){
       const before = S.saved.length;
       S.saved = [...S.saved, ...add].slice(0, 60);
@@ -2792,8 +2844,8 @@ function restoreText(text){
     }
   if (o.foods && typeof o.foods === 'object'){
     let n = 0;
-    for (const [k, f] of Object.entries(o.foods)) if (!S.foods[k] && f && typeof f === 'object'){ S.foods[k] = f; n++; } if (n) saveKV('foods',
-      S.foods);
+    for (const [k, f] of Object.entries(normFoods(o.foods))) if (!Object.prototype.hasOwnProperty.call(S.foods, k)){ S.foods[k] = f; n++; }
+    if (n) saveKV('foods', S.foods);
   }
   if (o.settings && (o.settingsSaved || o.kind === 'fuel-log-backup') && !S.meta.settingsSaved){ S.settings = mergeSettings(o.settings); saveSettings(); }
   let key = false;
