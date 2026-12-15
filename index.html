@@ -453,6 +453,10 @@ details.more[open] summary{margin-bottom:10px}
 }
 .toast button{background:var(--paper);color:var(--ink);border:0;border-radius:999px;padding:6px 14px;min-height:44px;min-width:44px;font-weight:800;flex:none}
 body.locked .toast{bottom:auto;top:calc(8px + env(safe-area-inset-top,0px))}
+.updbar{position:fixed;left:50%;transform:translateX(-50%);top:calc(0.5rem + env(safe-area-inset-top,0px));z-index:25;display:flex;gap:0.75rem;align-items:center;
+  background:var(--ink);color:var(--paper);border-radius:999px;padding:0.25rem 0.25rem 0.25rem 1.125rem;font-weight:600;width:max-content;
+  max-width:calc(100% - 2rem);box-shadow:0 0.5rem 1.5rem var(--shadow)}
+.updbar button{background:var(--paper);color:var(--ink);border:0;border-radius:999px;padding:0.375rem 0.875rem;min-height:2.75rem;min-width:2.75rem;font-weight:800;flex:none}
 @media (max-width:360px){
   .tgrid{grid-template-columns:1fr}
   .tgrid .tgrid{grid-template-columns:1fr 1fr}
@@ -484,6 +488,7 @@ body.locked .toast{bottom:auto;top:calc(8px + env(safe-area-inset-top,0px))}
 </div>
 <div id="sheet" class="sheet" hidden><div class="sh-panel" id="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></div></div>
 <div id="toast" class="toast" role="status" hidden></div>
+<div id="updbar" class="updbar" role="status" hidden></div>
 <input type="file" id="cam" class="vh" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
 <input type="file" id="lib" class="vh" accept="image/*" tabindex="-1" aria-hidden="true">
 <input type="file" id="labelcam" class="vh" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
@@ -1256,13 +1261,20 @@ function entryTime(date){
   if (date === todayKey()) return now.getTime();
   const d = parseKey(date); d.setHours(now.getHours(), now.getMinutes(), 0, 0); return d.getTime();
 }
-async function queueRead({ kind, mode, blob, text, caption, date, t, meal }){
+async function queueRead({ kind, mode, blob, text, caption, date, t, meal, err }){
   date = date || S.date; t = t || entryTime(date);
-  const q = { id: newId(), entryId: newId(), kind, mode, blob: blob || null, text: text || '', caption: caption || '', date, t, meal: meal || '', error: null };
+  const q = { id: newId(), entryId: newId(), kind, mode, blob: blob || null, text: text || '', caption: caption || '', date, t, meal: meal || '', error: err || null };
   placeholder(date, q);
   await enqueue(q);
   render();
+  if (err){ scheduleRetry(err); return; } // a read that just failed waits qDelay: no immediate second try (and no retry storm on a busy 529)
   processQueue();
+}
+// wait qDelay (45 s, doubling to 10 min) before the queue tries again. A real "no connection" while the phone says it is offline
+// waits for the 'online' event instead; a network error while it says it is online (flaky signal, SDK timeout) still retries by itself.
+function scheduleRetry(err){
+  if (err && err.kind === 'offline' && navigator.onLine === false) return;
+  clearTimeout(qRetryT); qRetryT = setTimeout(processQueue, qDelay); qDelay = Math.min(qDelay * 2, 600000);
 }
 async function processQueue(){
   if (S.readOnly) return;
@@ -1288,7 +1300,7 @@ async function processQueue(){
       if (err){
         if (retryable(err)){
           q.error = err; e.status = 'pending'; saveDay(again.date); render();
-          if (err.kind !== 'offline'){ clearTimeout(qRetryT); qRetryT = setTimeout(processQueue, qDelay); qDelay = Math.min(qDelay * 2, 600000); }
+          scheduleRetry(err);
           break;
         }
         q.error = err; e.status = 'failed'; e.error = errText(err);
@@ -2123,6 +2135,7 @@ function openSheet(state){
   document.querySelector('.wrap').inert = true; // the page behind a sheet can't be tapped, tabbed to or read by a screen reader
   sheetEl.hidden = false;
   renderSheet(true);
+  updBar();
 }
 function closeSheet(){
   if (readCtl){ try { readCtl.abort(); } catch (e){} readCtl = null; }
@@ -2133,6 +2146,7 @@ function closeSheet(){
   S.sheet = null; sheetEl.hidden = true; panelEl.innerHTML = '';
   document.body.classList.remove('locked');
   document.querySelector('.wrap').inert = false;
+  updBar();
   const lfId = lastFocus && lastFocus.id;
   render();
   const back = lastFocus && document.contains(lastFocus) ? lastFocus : lfId ? document.getElementById(lfId) : null; // render() rebuilds the page, so find the opener again by id
@@ -2668,7 +2682,7 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb }){
     if (e && e.kind === 'cancel'){ closeSheet(); return; }
     if (e && retryable(e)){
       closeSheet();
-      await queueRead({ kind: blob ? 'photo' : 'text', mode: mode || 'meal', blob, text, caption, date, t, meal });
+      await queueRead({ kind: blob ? 'photo' : 'text', mode: mode || 'meal', blob, text, caption, date, t, meal, err: e });
       toast(e.kind === 'offline' ? "No connection. It's saved and will be read when you're back online." : "Claude is busy. It's saved and will be read in a bit.");
       return;
     }
@@ -3377,6 +3391,39 @@ function inboxPanel(){
 }
 
 // ===================================================================
+// a new version while the app stays open (a Home Screen app can sit open for days)
+// The bar only offers a reload: nothing reloads by itself, and never while a sheet is open or something is being typed.
+// ===================================================================
+let newVer = false;
+function updBar(){
+  const el = $('#updbar'); if (!el) return;
+  const show = newVer && !S.sheet;
+  if (show && el.hidden) el.innerHTML = `<span>${esc('New version —')}</span><button type="button" data-act="newVersion" id="updReload">${esc('Tap to reload')}</button>`;
+  el.hidden = !show;
+}
+function markNewVersion(){ newVer = true; updBar(); }
+function applyNewVersion(){
+  const a = document.activeElement;
+  if (S.sheet || (a && a.matches && a.matches('input, textarea, select') && a.value !== '' && a.type !== 'checkbox')){
+    toast('Finish what you’re doing first, then tap again.'); return;
+  }
+  location.reload();
+}
+function watchVersion(){
+  const sw = navigator.serviceWorker; if (!sw) return;
+  const had = !!sw.controller; // a first install takes control too, but that is not a "new version"
+  sw.addEventListener('controllerchange', () => { if (had) markNewVersion(); });
+  const check = () => { try { sw.getRegistration().then(r => r && r.update()).catch(() => {}); } catch (e){} };
+  sw.getRegistration().then(r => {
+    if (!r) return;
+    const watch = w => { if (w) w.addEventListener('statechange', () => { if (w.state === 'installed' && sw.controller) markNewVersion(); }); };
+    if (r.waiting && sw.controller) markNewVersion();
+    r.addEventListener('updatefound', () => watch(r.installing));
+  }).catch(() => {});
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') check(); });
+}
+
+// ===================================================================
 // events
 // ===================================================================
 document.addEventListener('click', ev => {
@@ -3387,6 +3434,7 @@ document.addEventListener('click', ev => {
   if (!b){ if (ev.target === sheetEl && S.sheet && S.sheet.kind !== 'reading') closeSheet(); return; }
   const act = b.dataset.act, R = S.sheet, i = b.dataset.i != null ? +b.dataset.i : -1, st = S.settings;
   if (act === 'reload'){ location.reload(); return; }
+  if (act === 'newVersion'){ applyNewVersion(); return; }
   if (S.readOnly){ toast(RO_MSG); return; }
   switch (act){
     // today
@@ -3918,7 +3966,7 @@ window.addEventListener('offline', () => render());
   const loaded = await loadLog(); // if it fails, render shows the read-only screen (no toast: the screen says what to do)
   render();
   try { if (loaded && !S.meta.persistAsked && navigator.storage && navigator.storage.persist){ S.meta.persistAsked = true; saveMeta(); navigator.storage.persist(); } } catch (e){}
-  if ('serviceWorker' in navigator && window.isSecureContext && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
+  if ('serviceWorker' in navigator && window.isSecureContext && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').then(watchVersion, () => {});
   if (loaded) setTimeout(processQueue, 800);
   setInterval(() => { if (rollDay()) render(); }, 60000);
   if (S.storeOK) ibWake();

@@ -1,6 +1,6 @@
 // Offline support for Fuel Log: keeps the app, its icons and the Claude library on the phone, so the log opens without internet.
 // Your log itself lives in the page's own storage on the phone, not here. Reads go straight to Claude and never pass through this file.
-const PREFIX = "fuellog-", SHELL = PREFIX + "shell-v3";
+const PREFIX = "fuellog-", SHELL = PREFIX + "shell-v4";
 const FILES = ["./", "./index.html", "./manifest.webmanifest", "./icons/apple-touch-icon-v1.png", "./icons/icon-192-v1.png", "./icons/favicon-32-v1.png",
   "./vendor/anthropic-sdk-0.131.0.js", "./vendor/anthropic-sdk-LICENSE.txt",
   "./fonts/archivo-latin.woff2", "./fonts/archivo-latin-ext.woff2", "./fonts/libre-franklin-latin.woff2", "./fonts/libre-franklin-latin-ext.woff2"];
@@ -20,10 +20,12 @@ function page(req){
     const saved = () => caches.match("./index.html", { cacheName:SHELL });
     const finish = r => { if (!done && r){ done = true; resolve(r); } };
     const timer = setTimeout(() => saved().then(finish), 3500);
+    const fallback = res => { clearTimeout(timer); saved().then(r => finish(r || res || Response.error())); }; // the saved copy, else whatever the network gave
     fetch(req).then(res => {
-      if (res.ok){ const copy = res.clone(); caches.open(SHELL).then(c => c.put("./index.html", copy)); }
+      if (!res.ok){ fallback(res); return; } // a 404 or 5xx from the host must not replace a working saved copy
+      const copy = res.clone(); caches.open(SHELL).then(c => c.put("./index.html", copy));
       clearTimeout(timer); finish(res);
-    }).catch(() => { clearTimeout(timer); saved().then(r => finish(r || Response.error())); });
+    }).catch(() => fallback(null));
   });
 }
 // saved copy first, refreshed in the background

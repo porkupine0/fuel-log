@@ -18,6 +18,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
 - **Quick add.** One-tap meals you've saved, recent foods, and "repeat yesterday's lunch."  **+ My standard foods** on Today adds a starter set (protein shakes, banana, cottage cheese, Mamba, English muffins) to One tap in one go.
 - **It learns your numbers.** Correct an item once and Fuel Log uses your numbers the next time that same food in that same portion shows up. A different portion (2 bananas after you saved 1 medium) keeps Claude's own scaled numbers.
 - **Stats.** Daily, weekly and monthly calories, macros, water, alcohol and caffeine, compared with the period before.
+- **New version bar.** A Home Screen app can stay open for days. When a newer version of Fuel Log has been downloaded, a small "New version — Tap to reload" bar appears at the top. It never reloads by itself, hides while a sheet is open, and if you tap it while you're typing it asks you to finish first. Nothing you've logged is affected by reloading.
 - **History.** Every day you've logged, and a search across everything you've eaten. All of it works offline. If Fuel Log is open on Today at midnight, it moves to the new day by itself (it stays put if you're looking at an earlier day).
 - **Targets.** Daily targets (until you save your own, Today shows a "Set your targets" note that opens the target helper; "Not now" hides it), a target helper (from age, height, weight, activity and goal), an optional weekly calorie budget, and optional fiber, sugar and sodium.
 - **Workout days.** A checkbox on Today adds extra calories and carbs on a day you work out. Set your usual workout days and it's checked for you; uncheck it on a day you skip.
@@ -59,7 +60,7 @@ Fuel Log's fonts (Archivo and Libre Franklin) are bundled in the app (`fonts/`),
 One page, no build step:
 
 - `index.html`: the whole app (HTML, CSS and JavaScript). The log is kept in IndexedDB on the phone.
-- `sw.js`: offline support. Keeps the app, its icons, its fonts (`fonts/`) and the Claude library on the phone.
+- `sw.js`: offline support. Keeps the app, its icons, its fonts (`fonts/`) and the Claude library on the phone. Opens the saved copy of the page when the network is down, slow, or answers with an error.
 - `fonts/`: Archivo and Libre Franklin as woff2 (Latin and Latin Extended), from Google Fonts, under the SIL Open Font License 1.1 (license texts with each font's copyright line: `fonts/OFL-Archivo.txt` and `fonts/OFL-LibreFranklin.txt`).
 - `vendor/anthropic-sdk-0.131.0.js`: the official Anthropic TypeScript SDK, bundled for the browser with esbuild (MIT license in `vendor/anthropic-sdk-LICENSE.txt`). Loaded only when a photo or description is read.
 - `node tests/run-all.js` runs every test file below and fails if any does. `tests/amounts.js` checks typed amounts (1/2, 1 1/2, ½, 1,5) and the Supper Board add-on calories.
@@ -68,6 +69,7 @@ One page, no build step:
 - `tests/core.js`: day totals and portion math, water from drinks, standard drinks, built-in numbers, Stats, edit/delete/Undo, the describe, photo and label flows and the offline queue (Claude mocked), and the standard-food sodium top-up.
 - `tests/restore.js`: restoring entries without an id or with bad items (and the unreadable count), "Not now" on a pasted Supper Board meal, Undo on "Remove last" water, and the "Set your targets" banner.
 - `tests/hardening.js`: a malformed one-tap meal or remembered food (restored or already on the phone), re-restoring an entry that was moved to another day, and negative or huge restored numbers. `tests/xss.js`: a script payload in every text field of a restored entry, item, one-tap meal and remembered food (and in Claude's replies) never runs, in any view or sheet.
+- `tests/retry.js`: a network error or a busy Claude (529) while online retries the saved read on its own, after a wait and not in a burst; `sw.js` falling back to the saved page on a 404/500; and the "New version" bar.
 - `tests/startup.js`: a failed or repeatedly failing storage read at startup (nothing lost, read-only when it keeps failing), bad stored or restored settings, and the fallback screen with its backup button.
 - `tests/smoke.js`: a Playwright check of the Supper Board paste flow and the inbox at 390 px (`node tests/smoke.js`; needs Playwright with Chromium and python3). `tests/fbmock.js` is a small fake of the Firebase modules it serves in place of the real ones.
 - Firebase (`firebasejs 11.0.2` from gstatic.com) is loaded only after you sign in to the Supper Board inbox, and isn't part of the offline files in `sw.js`.

@@ -188,7 +188,7 @@ const meal = (title, items) => ({ title, description: 'x', confidence: 'medium',
     const swSrc = fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8');
     const files = fs.readdirSync(path.join(ROOT, 'fonts')).filter(f => f.endsWith('.woff2'));
     ok(files.length === 4 && files.every(f => swSrc.includes('./fonts/' + f)), 'every font file is in the sw.js cached list');
-    ok(/shell-v3/.test(swSrc), 'sw.js cache is fuellog-shell-v3');
+    ok(/shell-v4/.test(swSrc), 'sw.js cache is fuellog-shell-v4');
 
     ok(errors.length === 0, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   } catch (e){
