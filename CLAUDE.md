@@ -1,5 +1,5 @@
 # Fuel Log
-Phone-first food log PWA. One file, index.html (~3,900 lines, none over 200 characters). Never read it whole: grep -n the function, then read ~40 lines (cut -c1-300 for long lines).
+Phone-first food log PWA. One file, index.html (~4,400 lines, none over 200 characters). Never read it whole: grep -n the function, then read ~40 lines (cut -c1-300 for long lines).
 README.md says what the app does. docs/NIGHTLY.md is the improvement loop's roadmap and score log. docs/review-rubric.md is the fixed scoring rubric. docs/fuel-log-handoff.md is the contract with the Supper Board meal planner (porkupine0/meal-planner).
 
 ## Commands
@@ -15,6 +15,7 @@ README.md says what the app does. docs/NIGHTLY.md is the improvement loop's road
 - The log lives only on the phone (IndexedDB). Never lose or rewrite a user's entries. New saved fields are optional and old data/backups must still load; restore merges, never replaces.
 - Backups never include Firebase sign-in; the API key only when the user chooses.
 - Bump the cache name in sw.js (fuellog-shell-vN) when sw.js or its cached file list changes. The page itself is network-first.
+- Restore and load never change a value the app's own screens can save (caps sit above every path).
 - Never remove an entry, queued photo or waiting Supper Board meal until its replacement is saved.
 - Escape all user and Claude text with esc() before putting it in HTML.
 - Events: data-act buttons handled in the one delegated click switch.
