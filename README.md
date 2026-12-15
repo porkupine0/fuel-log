@@ -60,7 +60,7 @@ One page, no build step:
 
 - `index.html`: the whole app (HTML, CSS and JavaScript). The log is kept in IndexedDB on the phone.
 - `sw.js`: offline support. Keeps the app, its icons, its fonts (`fonts/`) and the Claude library on the phone.
-- `fonts/`: Archivo and Libre Franklin as woff2 (Latin and Latin Extended), from Google Fonts (SIL Open Font License).
+- `fonts/`: Archivo and Libre Franklin as woff2 (Latin and Latin Extended), from Google Fonts, under the SIL Open Font License 1.1 (license texts with each font's copyright line: `fonts/OFL-Archivo.txt` and `fonts/OFL-LibreFranklin.txt`).
 - `vendor/anthropic-sdk-0.131.0.js`: the official Anthropic TypeScript SDK, bundled for the browser with esbuild (MIT license in `vendor/anthropic-sdk-LICENSE.txt`). Loaded only when a photo or description is read.
 - `node tests/run-all.js` runs every test file below and fails if any does. `tests/amounts.js` checks typed amounts (1/2, 1 1/2, ½, 1,5) and the Supper Board add-on calories.
 - `tests/a11y.js`: keyboard, focus and screen-reader checks. `tests/zoom.js`: layout at 200% zoom and iOS Larger Text. `tests/dates.js`: day boundaries, dates and times. `tests/numbers.js`: saved "your numbers" apply only to the same portion, and label amounts keep their decimals.
