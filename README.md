@@ -44,7 +44,7 @@ In the Home Screen app, Google's sign-in window sometimes doesn't come back. Tap
 
 Water, drinks, saved meals and typed numbers work without a key. Photos, labels, descriptions and the "Should I eat this?" answers need it.
 
-**Cost:** you pay Anthropic for what you use, roughly 3 to 7 cents per photo (an estimate; it varies with the photo and the model).
+**Cost:** you pay Anthropic for what you use, about 2 to 4 cents per photo (measured; it varies with the photo and the model).
 
 ## Your data
 
@@ -52,16 +52,19 @@ Your log lives only on your phone, in the app's own storage. It isn't stored on 
 
 If you turn on the Supper Board inbox and sign in, meals you send from Supper Board pass through the family's Supper Board database (Google Firebase, the same one Supper Board uses for family sync) on their way to Fuel Log, and are deleted from it once you log or discard them here. A meal you put off with "Not now" stays there until you do. Your log itself still stays only on your phone; nothing from Fuel Log is sent to Firebase. Firebase keeps its own sign-in on the phone; it isn't in backups. The API key stays on the phone too, and is left out of backups unless you choose to include it when moving to another phone. Save a backup now and then (Settings → Backup & move); Fuel Log reminds you after a week.
 
-Fuel Log loads its fonts from Google Fonts on first load (Google can see that request, and the fonts are then cached). Firebase code is loaded from gstatic.com only if you sign in to the Supper Board inbox.
+Fuel Log's fonts (Archivo and Libre Franklin) are bundled in the app (`fonts/`), so opening it makes no request to Google Fonts. Firebase code is loaded from gstatic.com only if you sign in to the Supper Board inbox.
 
 ## How it's built
 
 One page, no build step:
 
 - `index.html`: the whole app (HTML, CSS and JavaScript). The log is kept in IndexedDB on the phone.
-- `sw.js`: offline support. Keeps the app, its icons and the Claude library on the phone.
+- `sw.js`: offline support. Keeps the app, its icons, its fonts (`fonts/`) and the Claude library on the phone.
+- `fonts/`: Archivo and Libre Franklin as woff2 (Latin and Latin Extended), from Google Fonts (SIL Open Font License).
 - `vendor/anthropic-sdk-0.131.0.js`: the official Anthropic TypeScript SDK, bundled for the browser with esbuild (MIT license in `vendor/anthropic-sdk-LICENSE.txt`). Loaded only when a photo or description is read.
 - `node tests/run-all.js` runs every test file below and fails if any does. `tests/amounts.js` checks typed amounts (1/2, 1 1/2, ½, 1,5) and the Supper Board add-on calories.
+- `tests/a11y.js`: keyboard, focus and screen-reader checks. `tests/zoom.js`: layout at 200% zoom and iOS Larger Text. `tests/dates.js`: day boundaries, dates and times. `tests/numbers.js`: saved "your numbers" apply only to the same portion, and label amounts keep their decimals.
+- `tests/fixes.js`: typed amounts with units and "k", editor number-field errors, "servings per container", long names cut at a word, standard-food sodium, "I ate half" with saved numbers, retry backoff, and the bundled fonts.
 - `tests/core.js`: day totals and portion math, water from drinks, standard drinks, built-in numbers, Stats, edit/delete/Undo, the describe, photo and label flows and the offline queue (Claude mocked), and the standard-food sodium top-up.
 - `tests/restore.js`: restoring entries without an id or with bad items (and the unreadable count), "Not now" on a pasted Supper Board meal, Undo on "Remove last" water, and the "Set your targets" banner.
 - `tests/startup.js`: a failed or repeatedly failing storage read at startup (nothing lost, read-only when it keeps failing), bad stored or restored settings, and the fallback screen with its backup button.
@@ -69,10 +72,10 @@ One page, no build step:
 - Firebase (`firebasejs 11.0.2` from gstatic.com) is loaded only after you sign in to the Supper Board inbox, and isn't part of the offline files in `sw.js`.
 - `manifest.webmanifest` and `icons/`: the Home Screen icon. Regenerate the icons with `node source/make-icons.js` (needs Playwright); bump the `-v1` in the file names, `index.html`, `manifest.webmanifest` and `sw.js` when they change.
 
-Changes to `sw.js` or the cached files should bump the cache name in `sw.js` (`fuellog-shell-v2`).
+Changes to `sw.js` or the cached files should bump the cache name in `sw.js` (`fuellog-shell-v3`).
 
-Deploy by pushing to `main` and `gh-pages`:
+Deploy (coordinator session only, after all tests pass) by fast-forwarding `main` and `gh-pages` to the working branch:
 
 ```
-git push origin main main:gh-pages
+git push origin HEAD:main HEAD:gh-pages
 ```

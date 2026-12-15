@@ -14,10 +14,22 @@
 <link rel="apple-touch-icon" href="icons/apple-touch-icon-v1.png">
 <link rel="icon" type="image/png" sizes="192x192" href="icons/icon-192-v1.png">
 <link rel="icon" type="image/png" sizes="32x32" href="icons/favicon-32-v1.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Archivo:wdth,wght@62..125,400..900&family=Libre+Franklin:wght@400;500;600;700&display=swap">
+<link rel="preload" href="fonts/archivo-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="fonts/libre-franklin-latin.woff2" as="font" type="font/woff2" crossorigin>
 <style>
+/* Fonts are served from this app (fonts/), so no request goes to Google. Same families as before: Archivo (variable width + weight), Libre Franklin (variable weight). */
+@font-face{font-family:'Archivo';font-style:normal;font-weight:400 900;font-stretch:62% 125%;font-display:swap;src:url(fonts/archivo-latin-ext.woff2) format('woff2');
+  unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}
+@font-face{font-family:'Archivo';font-style:normal;font-weight:400 900;font-stretch:62% 125%;font-display:swap;src:url(fonts/archivo-latin.woff2) format('woff2');
+  unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
+@font-face{font-family:'Libre Franklin';font-style:normal;font-weight:400 700;font-display:swap;src:url(fonts/libre-franklin-latin-ext.woff2) format('woff2');
+  unicode-range:U+0100-02BA, U+02BD-02C5, U+02C7-02CC, U+02CE-02D7, U+02DD-02FF, U+0304, U+0308, U+0329, U+1D00-1DBF,
+    U+1E00-1E9F, U+1EF2-1EFF, U+2020, U+20A0-20AB, U+20AD-20C4, U+2113, U+2C60-2C7F, U+A720-A7FF}
+@font-face{font-family:'Libre Franklin';font-style:normal;font-weight:400 700;font-display:swap;src:url(fonts/libre-franklin-latin.woff2) format('woff2');
+  unicode-range:U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329,
+    U+2000-206F, U+20AC, U+2122, U+2191, U+2193, U+2212, U+2215, U+FEFF, U+FFFD}
 /* Fuel Log: one narrow column. The day's totals are set as a Nutrition Facts label; the log reads like servings below it. */
 :root{
   --paper:#eef0ec; --card:#ffffff; --ink:#151714; --muted:#5b625c; --line:#d8dcd5; --rule:#151714;
@@ -222,6 +234,7 @@ label.primary,label.btn,label.linkish{cursor:pointer}
 .fld .in{display:flex;align-items:center;gap:6px}
 .fld input,.fld textarea,.fld select{border:2px solid var(--line);border-radius:10px;padding:10px;background:var(--paper);color:var(--ink);font-weight:500;font-size:.9412rem;width:100%;min-width:0}
 .fld textarea{min-height:84px;resize:vertical}
+.fld input.bad{border-color:var(--warn)} .ferr{color:var(--warn);font-size:.8rem;font-weight:600;grid-column:1/-1}
 .fld input:focus,.fld textarea:focus,.fld select:focus{border-color:var(--ink);outline:none}
 .fld .u{font-weight:600;color:var(--muted);white-space:nowrap}
 .toggle{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:6px 0}
@@ -364,13 +377,18 @@ const num = v => { const n = Number(String(v == null ? '' : v).replace(/[^0-9.\-
 // Returns NaN when it isn't clearly one number (so the caller can show an error instead of logging a wrong amount).
 const UFRAC = { '½': 1 / 2, '⅓': 1 / 3, '⅔': 2 / 3, '¼': 1 / 4, '¾': 3 / 4, '⅕': 1 / 5, '⅖': 2 / 5, '⅗': 3 / 5, '⅘': 4 / 5,
   '⅙': 1 / 6, '⅚': 5 / 6, '⅐': 1 / 7, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8, '⅑': 1 / 9, '⅒': 1 / 10 };
+const UNIT_RE = /([\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒.]) ?(?:fl\.? ?oz|mg|kcal|cals?|g|oz|ml|l|x|×|cups?|tbsp|tsp|servings?|pieces?|slices?|scoops?)\.?$/i;
 function parseAmount(text){
-  const s = String(text == null ? '' : text).replace(/[⁄∕]/g, '/').replace(/[\s ]+/g, ' ').trim().replace(/ ?[A-Za-z]{1,12}\.?$/, '').trim();
-  let m, n = NaN;
+  let s = String(text == null ? '' : text).replace(/[⁄∕]/g, '/').replace(/[\s ]+/g, ' ').trim();
+  let m, n = NaN, mult = 1;
+  // only known units are dropped ("2 cups", "20g", "16 fl oz"); a trailing k means thousands ("1.5k" = 1,500); any other word makes it unreadable
+  if (/[\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒] ?[kK]$/.test(s)){ s = s.replace(/ ?[kK]$/, ''); mult = 1000; }
+  else s = s.replace(UNIT_RE, '$1').trim();
   if ((m = s.match(/^(\d+)? ?([½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒])$/))) n = (m[1] ? +m[1] : 0) + UFRAC[m[2]];
   else if ((m = s.match(/^(?:(\d+) )?(\d+)\/(\d+)$/))) n = +m[3] > 0 ? (m[1] ? +m[1] : 0) + +m[2] / +m[3] : NaN;
   else if (/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s)) n = +s.replace(/,/g, '');
   else if (/^(\d+[.,]?\d*|[.,]\d+)$/.test(s)) n = +s.replace(',', '.');
+  n *= mult;
   return isFinite(n) && n >= 0 ? n : NaN;
 }
 // Reads settings fields as amounts (empty = 0). If one can't be read, says so and returns null so nothing is saved.
@@ -409,7 +427,7 @@ const DRINKS = [
   { name: 'Coffee, black', portion: '12 oz', dtype: 'coffee', ml: 355, caffeine: 140, kcal: 5 },
   { name: 'Latte', portion: '12 oz, whole milk', dtype: 'coffee', ml: 355, caffeine: 75, kcal: 190, protein: 10, carbs: 15, fat: 10, sugar: 15, sodium: 140 },
   { name: 'Tea', portion: '12 oz', dtype: 'tea', ml: 355, caffeine: 60, kcal: 2 },
-  { name: 'Protein shake', portion: '11 oz', dtype: 'shake', ml: 325, kcal: 160, protein: 30, carbs: 5, fat: 3, sugar: 1, sodium: 230 },
+  { name: 'Protein shake', portion: '11 oz', dtype: 'shake', ml: 325, kcal: 160, protein: 30, carbs: 4, fat: 3, sugar: 1, sodium: 230 },
   { name: 'Cola', portion: '12 oz can', dtype: 'soda', ml: 355, caffeine: 34, kcal: 150, carbs: 39, sugar: 39, sodium: 45 },
   { name: 'Diet cola', portion: '12 oz can', dtype: 'diet_soda', ml: 355, caffeine: 46, kcal: 0, sodium: 40 },
   { name: 'Energy drink', portion: '16 oz can', dtype: 'energy', ml: 473, caffeine: 160, kcal: 210, carbs: 54, sugar: 54, sodium: 370 },
@@ -424,7 +442,7 @@ const DRINKS = [
   { name: 'Hard seltzer', portion: '12 oz', dtype: 'seltzer', ml: 355, alcohol: true, std: 1, kcal: 100, carbs: 2, sugar: 1 },
 ];
 // My standard foods: one tap on Today adds them all to the One tap row (once; items already there are skipped)
-const STD_FOODS = [{"id":"stdpremier","title":"Premier Protein shake","type":"drink","desc":"","exact":true,"items":[{"name":"Premier Protein shake","portion":"11 oz","kind":"drink","dtype":"shake","ml":325,"alcohol":false,"std":0,"mult":1,"kcal":160,"protein":30,"carbs":4,"fat":3,"sugar":1,"sodium":230}]},{"id":"stdisopure2","title":"Double Isopure shake","type":"drink","desc":"2 scoops Isopure Zero Carb, mixed with water","exact":false,"items":[{"name":"Isopure Zero Carb, 2 scoops","portion":"2 scoops in about 12 oz water","kind":"drink","dtype":"shake","ml":355,"alcohol":false,"std":0,"mult":1,"kcal":220,"protein":50,"carbs":0,"fat":1}]},{"id":"stdbanana","title":"Banana","type":"meal","desc":"","exact":false,"items":[{"name":"Banana","portion":"1 medium","kind":"food","ml":0,"mult":1,"kcal":105,"protein":1,"carbs":27,"fat":0,"fiber":3,"sugar":14}]},{"id":"stdcottage","title":"Cottage cheese, 1 cup","type":"meal","desc":"Member’s Mark 4% (Sam’s Club)","exact":false,"items":[{"name":"Cottage cheese, Member’s Mark 4%","portion":"1 cup","kind":"food","ml":0,"mult":1,"kcal":220,"protein":24,"carbs":9,"fat":10,"sugar":6,"sodium":760}]},{"id":"stdmamba","title":"Mamba candy","type":"meal","desc":"","exact":false,"items":[{"name":"Mamba fruit chews","portion":"1 serving (5 pieces)","kind":"food","ml":0,"mult":1,"kcal":110,"protein":0,"carbs":24,"fat":1.5,"sugar":19}]},{"id":"stdmuffinbutter","title":"English muffin with butter","type":"meal","desc":"","exact":false,"items":[{"name":"Thomas’ Original English muffin","portion":"1 muffin","kind":"food","ml":0,"mult":1,"kcal":150,"protein":5,"carbs":28,"fat":1,"fiber":1,"sugar":2,"sodium":230},{"name":"Member’s Mark butter","portion":"1 tbsp","kind":"food","ml":0,"mult":1,"kcal":100,"protein":0,"carbs":0,"fat":11,"sodium":90}]},{"id":"stdmuffincheese","title":"English muffin, butter and provolone","type":"meal","desc":"","exact":false,"items":[{"name":"Thomas’ Original English muffin","portion":"1 muffin","kind":"food","ml":0,"mult":1,"kcal":150,"protein":5,"carbs":28,"fat":1,"fiber":1,"sugar":2,"sodium":230},{"name":"Member’s Mark butter","portion":"1 tbsp","kind":"food","ml":0,"mult":1,"kcal":100,"protein":0,"carbs":0,"fat":11,"sodium":90},{"name":"Member’s Mark provolone","portion":"1 slice","kind":"food","ml":0,"mult":1,"kcal":80,"protein":6,"carbs":0,"fat":6}]}];
+const STD_FOODS = [{"id":"stdpremier","title":"Premier Protein shake","type":"drink","desc":"","exact":true,"items":[{"name":"Premier Protein shake","portion":"11 oz","kind":"drink","dtype":"shake","ml":325,"alcohol":false,"std":0,"mult":1,"kcal":160,"protein":30,"carbs":4,"fat":3,"sugar":1,"sodium":230}]},{"id":"stdisopure2","title":"Double Isopure shake","type":"drink","desc":"2 scoops Isopure Zero Carb, mixed with water","exact":false,"items":[{"name":"Isopure Zero Carb, 2 scoops","portion":"2 scoops in about 12 oz water","kind":"drink","dtype":"shake","ml":355,"alcohol":false,"std":0,"mult":1,"kcal":220,"protein":50,"carbs":0,"fat":1,"sodium":320}]},{"id":"stdbanana","title":"Banana","type":"meal","desc":"","exact":false,"items":[{"name":"Banana","portion":"1 medium","kind":"food","ml":0,"mult":1,"kcal":105,"protein":1,"carbs":27,"fat":0,"fiber":3,"sugar":14}]},{"id":"stdcottage","title":"Cottage cheese, 1 cup","type":"meal","desc":"Member’s Mark 4% (Sam’s Club)","exact":false,"items":[{"name":"Cottage cheese, Member’s Mark 4%","portion":"1 cup","kind":"food","ml":0,"mult":1,"kcal":220,"protein":24,"carbs":9,"fat":10,"sugar":6,"sodium":760}]},{"id":"stdmamba","title":"Mamba candy","type":"meal","desc":"","exact":false,"items":[{"name":"Mamba fruit chews","portion":"1 serving (5 pieces)","kind":"food","ml":0,"mult":1,"kcal":110,"protein":0,"carbs":24,"fat":1.5,"sugar":19}]},{"id":"stdmuffinbutter","title":"English muffin with butter","type":"meal","desc":"","exact":false,"items":[{"name":"Thomas’ Original English muffin","portion":"1 muffin","kind":"food","ml":0,"mult":1,"kcal":150,"protein":5,"carbs":28,"fat":1,"fiber":1,"sugar":2,"sodium":230},{"name":"Member’s Mark butter","portion":"1 tbsp","kind":"food","ml":0,"mult":1,"kcal":100,"protein":0,"carbs":0,"fat":11,"sodium":90}]},{"id":"stdmuffincheese","title":"English muffin, butter and provolone","type":"meal","desc":"","exact":false,"items":[{"name":"Thomas’ Original English muffin","portion":"1 muffin","kind":"food","ml":0,"mult":1,"kcal":150,"protein":5,"carbs":28,"fat":1,"fiber":1,"sugar":2,"sodium":230},{"name":"Member’s Mark butter","portion":"1 tbsp","kind":"food","ml":0,"mult":1,"kcal":100,"protein":0,"carbs":0,"fat":11,"sodium":90},{"name":"Member’s Mark provolone","portion":"1 slice","kind":"food","ml":0,"mult":1,"kcal":80,"protein":6,"carbs":0,"fat":6,"sodium":190}]}];
 const ICON = {
   cam: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   label: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="1"/><path d="M8 7h8M8 10.5h8M8 13.5h5M8 16.5h6"/></svg>',
@@ -456,7 +474,7 @@ const S = {
   sbImported: [], sbQ: [], // Supper Board: ids already logged (last 500), and payloads waiting for review
   inboxOn: false, // signed in to the Supper Board inbox on this phone (loads Firebase at start); never in backups
 };
-let lastSave = Promise.resolve(true), toastT = null, lastFocus = null, readCtl = null, ticker = null, qBusy = false, qAgain = false, qRetryT = null;
+let lastSave = Promise.resolve(true), toastT = null, lastFocus = null, readCtl = null, ticker = null, qBusy = false, qAgain = false, qRetryT = null, qDelay = 45000;
 
 // ===================================================================
 // storage: everything lives in IndexedDB on this phone
@@ -779,13 +797,21 @@ const retryable = err => ['offline', 'busy', 'rate'].includes(err && err.kind);
 // cleaning what comes back: numbers that make sense, at most 20 items
 const round1 = v => Math.round(v * 10) / 10;
 // grams and label calories keep one decimal (4 servings of 0.5 g fat is 2 g); photo estimates round calories to the nearest 5; show them with fmt/fmt1
+// cuts long text at a word boundary and marks it with an ellipsis, instead of chopping mid-word
+function clip(v, n){
+  const t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  if (t.length <= n) return t;
+  let c = t.slice(0, n - 1); const sp = c.lastIndexOf(' ');
+  if (sp >= n * 0.5) c = c.slice(0, sp);
+  return c.replace(/[\s,;:.\-–(/]+$/, '') + '…';
+}
 function cleanItem(raw, exact){
   const it = raw && typeof raw === 'object' ? raw : {};
   const kind = ['food', 'drink', 'water'].includes(it.kind) ? it.kind : 'food';
-  const str = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+  const str = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n), nm = (v, n) => clip(v, n);
   const dt = kind === 'drink' ? (HYD[it.drink_type] != null ? it.drink_type : 'other') : kind === 'water' ? (it.drink_type === 'sparkling' ? 'sparkling' : 'water') : undefined;
   const alcohol = kind === 'drink' && (it.alcohol === true || HYD[dt] === 0);
-  const o = { name: str(it.name, 80) || 'Item', portion: str(it.portion, 60), kind, ml: kind === 'food' ? 0 : Math.round(num(it.ml)), alcohol,
+  const o = { name: nm(it.name, 80) || 'Item', portion: nm(it.portion, 60), kind, ml: kind === 'food' ? 0 : Math.round(num(it.ml)), alcohol,
     std: alcohol ? Math.round(num(it.std_drinks) * 10) / 10 : 0, caffeine: Math.round(num(it.caffeine_mg)),
     kcal: kind === 'water' ? 0 : exact ? round1(num(it.kcal)) : Math.round(num(it.kcal) / 5) * 5, protein: round1(num(it.protein)), carbs: round1(num(it.carbs)), fat: round1(num(it.fat)),
     fiber: round1(num(it.fiber)), sugar: round1(num(it.sugar)), sodium: Math.round(num(it.sodium_mg)), mult: 1 };
@@ -804,6 +830,7 @@ function applyMine(items){
     return o;
   });
 }
+const PARTIAL_RE = /\b(half|halves|quarter|third|bites?|part of|some of|most of|rest of|all but|leftovers?|left over|remaining)\b|%|[¼½¾⅓⅔⅛]|\d ?\/ ?\d/i;
 function cleanMeal(r, noMine){
   if (!r || typeof r !== 'object') throw { kind: 'bad' };
   const str = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
@@ -819,15 +846,16 @@ async function readMeal({ blob, text, caption, signal }){
   const intro = blob ? 'Look at this photo of something the person is about to eat or drink. It may show several items.' : `The person describes what they ate or drank: "${String(text).slice(0, 2500)}"`;
   const content = [...(blob ? await imageBlocks([blob]) : []), { type: 'text', text: `${intro}${caption ? `\nTheir caption for it: "${caption.slice(0, 300)}"` : ''}${foodHints()}
 List each separate food or drink as its own item (a dish made of several ingredients, like a sandwich or a salad, is one item). Estimate the amount actually served. If they say how much of it they ate or drank (like half, or all but the crust), give the numbers for just that amount and say so in the portion. Give a short title (at most 40 characters), a one-sentence description, how confident you are, and a short note naming the biggest uncertainty (such as hidden oil, butter, dressing or portion size), or an empty note. If there's no food or drink, return no items and say why in the note.` }];
-  return cleanMeal(await ask({ content, schema: MEAL_SCHEMA, effort: 'medium', signal }));
+  // when they say they ate only part of it, Claude's numbers are already for that part: saved full-portion numbers must not replace them
+  return cleanMeal(await ask({ content, schema: MEAL_SCHEMA, effort: 'medium', signal }), PARTIAL_RE.test(`${caption || ''} ${blob ? '' : text || ''}`));
 }
 async function readLabel({ blob, caption, signal }){
   const content = [...await imageBlocks([blob]), { type: 'text', text: `This is a photo of a nutrition facts label (or a package). Read it exactly. Give the product name, the serving size as printed, servings per container (0 if not shown), and the numbers for one serving in "per_serving" (use the serving size as its portion; for a drink, set kind to "drink" and its ml).${caption ? `\nThe person's caption: "${caption.slice(0, 300)}"` : ''} If something isn't printed, estimate it and say so in the note.` }];
   const r = await ask({ content, schema: LABEL_SCHEMA, effort: 'medium', signal });
   if (!r || typeof r !== 'object') throw { kind: 'bad' };
   const item = cleanItem(r.per_serving, true);
-  if (r.serving_size) item.portion = String(r.serving_size).slice(0, 60);
-  item.name = String(r.name || item.name).replace(/\s+/g, ' ').trim().slice(0, 80) || 'Packaged food';
+  if (r.serving_size) item.portion = clip(r.serving_size, 60);
+  item.name = clip(r.name || item.name, 80) || 'Packaged food';
   return { name: item.name, serving: item.portion, perContainer: num(r.servings_per_container), item, note: String(r.note || '').slice(0, 200) };
 }
 async function fixMeal(draft, words, signal){
@@ -901,7 +929,7 @@ async function processQueue(){
       if (err){
         if (retryable(err)){
           q.error = err; e.status = 'pending'; saveDay(again.date); render();
-          if (err.kind !== 'offline'){ clearTimeout(qRetryT); qRetryT = setTimeout(processQueue, 45000); }
+          if (err.kind !== 'offline'){ clearTimeout(qRetryT); qRetryT = setTimeout(processQueue, qDelay); qDelay = Math.min(qDelay * 2, 600000); }
           break;
         }
         q.error = err; e.status = 'failed'; e.error = errText(err);
@@ -910,7 +938,7 @@ async function processQueue(){
       }
       if (q.mode === 'label'){
         const one = `Logged as 1 serving${result.serving ? ` (${result.serving})` : ''}. Change the amount if you had more or less.`;
-        Object.assign(e, { title: result.name.slice(0, 40), desc: result.serving ? `${result.serving} per serving${result.perContainer ? `, ${fmt1(result.perContainer)} servings per container` : ''}` : '', items: [result.item], exact: true, reviewed: false, note: result.note ? `${one} ${result.note}` : one });
+        Object.assign(e, { title: clip(result.name, 40), desc: result.serving ? `${result.serving} per serving${result.perContainer ? `, ${plural(result.perContainer, 'serving')} per container` : ''}` : '', items: [result.item], exact: true, reviewed: false, note: result.note ? `${one} ${result.note}` : one });
       } else {
         if (!result.items.length){ e.status = 'failed'; e.error = result.note || 'No food or drink found in that photo.'; delete e.qid; saveDay(again.date); await dequeue(q.id); render(); continue; }
         Object.assign(e, { title: result.title, desc: result.desc, items: result.items, confidence: result.confidence, note: result.note, reviewed: false, exact: false });
@@ -919,7 +947,7 @@ async function processQueue(){
       if (e.type !== 'meal') delete e.meal; else e.meal = e.meal || mealFor(new Date(e.t));
       delete e.status; delete e.error; delete e.qid;
       saveDay(again.date);
-      await dequeue(q.id);
+      await dequeue(q.id); qDelay = 45000;
       const x = sumItems(e.items);
       toast(`${q.kind === 'photo' ? 'Read your photo' : 'Read'}: ${e.title}, ${fmt(x.kcal)} cal`);
       if (x.caffeine > 0 && S.settings.caffeine && afterCutoff(e.t)) setTimeout(() => toast(`That has caffeine, and it's after your ${cutoffText()} cutoff.`), 3300);
@@ -1437,7 +1465,7 @@ function settingsView(){
     <p>Photos are shrunk on your phone and sent to Claude to be read. As soon as the numbers come back, the photo is deleted. A photo taken with no connection waits on this phone until it's read, then it's deleted. Photos never go into your Photos library.</p>
     <p>Your log is saved on this phone and works offline. It isn't stored anywhere else, so save a backup now and then.</p>
     <p>If you sign in to the Supper Board inbox, meals you send from Supper Board pass through the family's Supper Board database (Google Firebase) and are deleted from it once you log or discard them here. Your log itself still stays on this phone.</p>
-    <p>Reads go to Claude through your own API key, so Anthropic bills your account roughly 3 to 7 cents per photo.</p>
+    <p>Reads go to Claude through your own API key, so Anthropic bills your account about 2 to 4 cents per photo.</p>
   </section>`;
 }
 function keyPanel(){
@@ -1661,9 +1689,19 @@ function openExistingEdit(id){
   openSheet({ kind: 'edit', isNew: false, entryId: id, date: f.date, time: hhmm(e.t), date0: f.date, time0: hhmm(e.t), editing: -1, fix: '', busy: false, fixError: '', confirmDel: false,
     draft: { title: e.title, desc: e.desc || '', caption: e.caption || '', items: clone(e.items), meal: e.meal || 'snack', confidence: e.confidence, note: e.note || '', src: e.src, exact: !!e.exact } });
 }
+// the item editor's number fields: unreadable text keeps the old number and shows an error (checked when you leave the field and on save, not on every keystroke)
+function numBad(t){ const raw = t.value.trim(); return !!raw && isNaN(parseAmount(raw)); }
+function fieldErr(t, on){
+  t.classList.toggle('bad', on); t.setAttribute('aria-invalid', on ? 'true' : 'false');
+  let e = t.parentNode.querySelector('.ferr');
+  if (on && !e){ e = document.createElement('span'); e.className = 'ferr'; e.setAttribute('role', 'alert'); t.parentNode.appendChild(e); }
+  if (e){ if (on) e.textContent = "Not a number. Try 12 or 1/2."; else e.remove(); }
+}
 function saveEdit(){
   const R = S.sheet, d = R.draft;
   if (!d.items.length) return;
+  const bad = [...document.querySelectorAll('#sheet input[data-f]')].filter(t => t.dataset.f !== 'name' && t.dataset.f !== 'portion' && t.dataset.f !== 'remember' && numBad(t));
+  if (bad.length){ bad.forEach(t => fieldErr(t, true)); bad[0].focus(); toast("One of the numbers can't be read. Fix it first."); return; }
   const items = d.items.map(it => { const o = { ...it }; delete o.edited; delete o.remember; return o; });
   const learned = learnFrom(d.items);
   const type = typeOf(items), title = (d.title || '').trim() || items[0].name;
@@ -1711,7 +1749,7 @@ function labelSheet(R){
   return `${head('Nutrition label')}
     ${R.deleted ? `<p class="gone">Photo deleted. Only the numbers are kept.</p>` : ''}
     <label class="fld" for="lb-name"><span>Name</span><input id="lb-name" data-bind="name" value="${esc(R.name)}" maxlength="80"></label>
-    <p class="desc num">Per serving${R.serving ? ` (${esc(R.serving)})` : ''}: ${fmt(R.item.kcal)} cal · P ${fmt1(R.item.protein)} g · C ${fmt1(R.item.carbs)} g · F ${fmt1(R.item.fat)} g${R.perContainer ? ` · ${fmt1(R.perContainer)} servings per container` : ''}</p>
+    <p class="desc num">Per serving${R.serving ? ` (${esc(R.serving)})` : ''}: ${fmt(R.item.kcal)} cal · P ${fmt1(R.item.protein)} g · C ${fmt1(R.item.carbs)} g · F ${fmt1(R.item.fat)} g${R.perContainer ? ` · ${plural(R.perContainer, 'serving')} per container` : ''}</p>
     ${R.note ? `<p class="hint">${esc(R.note)}</p>` : ''}
     <div class="fld"><span>How many servings?</span><div class="chips">${opts.map(v => `<button type="button" class="chip" data-act="servings" data-v="${v}" aria-pressed="${same(R.servings, v)}" id="sv-n-${String(v).replace('.', '-')}">${fmt1(v)}</button>`).join('')}${R.perContainer > 1 ? `<button type="button" class="chip" data-act="servings" data-v="${R.perContainer}" aria-pressed="${same(R.servings, R.perContainer)}" id="sv-n-all">Whole package</button>` : ''}</div></div>
     <label class="fld" for="lb-custom"><span>Or type servings</span><input id="lb-custom" data-bind="custom" inputmode="decimal" value="${esc(R.custom || '')}" placeholder="e.g. 1.25"></label>
@@ -2779,13 +2817,15 @@ document.addEventListener('input', ev => {
     const it = R.draft.items[+t.dataset.i]; if (!it) return;
     const f = t.dataset.f;
     if (f === 'remember'){ it.remember = t.checked; return; }
-    if (f === 'name' || f === 'portion') it[f] = t.value; else it[f] = Math.max(0, parseAmount(t.value) || 0);
+    if (f === 'name' || f === 'portion') it[f] = t.value;
+    else { const raw = t.value.trim(), v = raw ? parseAmount(raw) : 0; if (isNaN(v)) return; it[f] = v; fieldErr(t, false); }
     it.edited = true; if (it.remember === undefined) it.remember = true; delete it.mine;
     refreshEdit();
   }
 });
 document.addEventListener('change', ev => {
   const t = ev.target;
+  if (t.dataset && t.dataset.f && S.sheet && S.sheet.kind === 'edit' && !['name', 'portion', 'remember'].includes(t.dataset.f)) fieldErr(t, numBad(t));
   if (['cam', 'lib', 'labelcam', 'coachcam', 'coachlib', 'restorefile'].includes(t.id)){
     const files = t.files ? [...t.files] : [];
     t.value = '';
@@ -2826,7 +2866,7 @@ document.addEventListener('visibilitychange', () => {
   rollDay();
   render(); processQueue(); ibWake();
 });
-window.addEventListener('online', () => { S.queue.forEach(q => { if (q.error && q.error.kind === 'offline') q.error = null; }); render(); processQueue(); ibWake(); });
+window.addEventListener('online', () => { qDelay = 45000; S.queue.forEach(q => { if (q.error && q.error.kind === 'offline') q.error = null; }); render(); processQueue(); ibWake(); });
 window.addEventListener('offline', () => render());
 
 // ===================================================================
