@@ -641,7 +641,9 @@ function errText(err){
 const retryable = err => ['offline', 'busy', 'rate'].includes(err && err.kind);
 
 // cleaning what comes back: numbers that make sense, at most 20 items
-function cleanItem(raw){
+const round1 = v => Math.round(v * 10) / 10;
+// grams and label calories keep one decimal (4 servings of 0.5 g fat is 2 g); photo estimates round calories to the nearest 5; show them with fmt/fmt1
+function cleanItem(raw, exact){
   const it = raw && typeof raw === 'object' ? raw : {};
   const kind = ['food', 'drink', 'water'].includes(it.kind) ? it.kind : 'food';
   const str = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
@@ -649,15 +651,16 @@ function cleanItem(raw){
   const alcohol = kind === 'drink' && (it.alcohol === true || HYD[dt] === 0);
   const o = { name: str(it.name, 80) || 'Item', portion: str(it.portion, 60), kind, ml: kind === 'food' ? 0 : Math.round(num(it.ml)), alcohol,
     std: alcohol ? Math.round(num(it.std_drinks) * 10) / 10 : 0, caffeine: Math.round(num(it.caffeine_mg)),
-    kcal: kind === 'water' ? 0 : Math.round(num(it.kcal) / 5) * 5, protein: Math.round(num(it.protein)), carbs: Math.round(num(it.carbs)), fat: Math.round(num(it.fat)),
-    fiber: Math.round(num(it.fiber)), sugar: Math.round(num(it.sugar)), sodium: Math.round(num(it.sodium_mg)), mult: 1 };
+    kcal: kind === 'water' ? 0 : exact ? round1(num(it.kcal)) : Math.round(num(it.kcal) / 5) * 5, protein: round1(num(it.protein)), carbs: round1(num(it.carbs)), fat: round1(num(it.fat)),
+    fiber: round1(num(it.fiber)), sugar: round1(num(it.sugar)), sodium: Math.round(num(it.sodium_mg)), mult: 1 };
   if (dt) o.dtype = dt;
   return o;
 }
+// saved "your numbers" are for one portion: use them only when Claude's portion is that same portion; otherwise Claude's own (already scaled) numbers stay
 function applyMine(items){
   return items.map(it => {
     const f = S.foods[norm(it.name)];
-    if (!f) return it;
+    if (!f || norm(f.portion) !== norm(it.portion)) return it;
     const o = { ...it, portion: f.portion || it.portion, mine: true };
     for (const k of NUTR) o[k] = +f[k] || 0;
     if (f.kind) o.kind = f.kind;
@@ -665,10 +668,11 @@ function applyMine(items){
     return o;
   });
 }
-function cleanMeal(r){
+function cleanMeal(r, noMine){
   if (!r || typeof r !== 'object') throw { kind: 'bad' };
   const str = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
-  const items = applyMine((Array.isArray(r.items) ? r.items : []).slice(0, 20).map(cleanItem));
+  const cleaned = (Array.isArray(r.items) ? r.items : []).slice(0, 20).map(x => cleanItem(x));
+  const items = noMine ? cleaned : applyMine(cleaned);
   return { title: str(r.title, 40) || (items[0] ? items[0].name.slice(0, 40) : 'Meal'), desc: str(r.description, 240), items,
     confidence: ['high', 'medium', 'low'].includes(r.confidence) ? r.confidence : 'medium', note: str(r.note, 200) };
 }
@@ -685,7 +689,7 @@ async function readLabel({ blob, caption, signal }){
   const content = [...await imageBlocks([blob]), { type: 'text', text: `This is a photo of a nutrition facts label (or a package). Read it exactly. Give the product name, the serving size as printed, servings per container (0 if not shown), and the numbers for one serving in "per_serving" (use the serving size as its portion; for a drink, set kind to "drink" and its ml).${caption ? `\nThe person's caption: "${caption.slice(0, 300)}"` : ''} If something isn't printed, estimate it and say so in the note.` }];
   const r = await ask({ content, schema: LABEL_SCHEMA, effort: 'medium', signal });
   if (!r || typeof r !== 'object') throw { kind: 'bad' };
-  const item = cleanItem(r.per_serving);
+  const item = cleanItem(r.per_serving, true);
   if (r.serving_size) item.portion = String(r.serving_size).slice(0, 60);
   item.name = String(r.name || item.name).replace(/\s+/g, ' ').trim().slice(0, 80) || 'Packaged food';
   return { name: item.name, serving: item.portion, perContainer: num(r.servings_per_container), item, note: String(r.note || '').slice(0, 200) };
@@ -693,7 +697,13 @@ async function readLabel({ blob, caption, signal }){
 async function fixMeal(draft, words, signal){
   const items = draft.items.map(it => ({ name: it.name, portion: it.portion, amount: it.mult || 1, kind: it.kind, kcal: eff(it).kcal, protein: eff(it).protein, carbs: eff(it).carbs, fat: eff(it).fat }));
   const content = [{ type: 'text', text: `Here is a diary entry titled "${draft.title}". Its items, with the amount eaten already applied to the numbers:\n${JSON.stringify(items)}\nThe person says: "${String(words).slice(0, 500)}"\nReturn the corrected entry: every item that should be in it, with numbers for what was actually eaten. Keep items the person didn't mention as they are.${foodHints()}` }];
-  return cleanMeal(await ask({ content, schema: MEAL_SCHEMA, effort: 'low', signal }));
+  // numbers here are already for the amount eaten, so saved numbers go only on items that are new to the entry
+  const m = cleanMeal(await ask({ content, schema: MEAL_SCHEMA, effort: 'low', signal }), true);
+  const had = new Map(draft.items.map(it => [norm(it.name) + '|' + norm(it.portion), it]));
+  const fresh = m.items.filter(it => !had.has(norm(it.name) + '|' + norm(it.portion)));
+  const mined = applyMine(fresh);
+  m.items = m.items.map(it => { const old = had.get(norm(it.name) + '|' + norm(it.portion)); return old ? (old.mine ? { ...it, mine: true } : it) : mined[fresh.indexOf(it)]; });
+  return m;
 }
 
 // ===================================================================
@@ -1412,7 +1422,7 @@ function readingSheet(R){
 function itemRow(it, i, R){
   const x = eff(it), ex = S.settings.extras;
   const kindTag = it.kind === 'water' ? 'water' : it.kind === 'drink' ? (it.alcohol ? 'drink · alcohol' : 'drink') : '';
-  const sub = `${esc(it.portion || 'portion not given')}${!same(it.mult, 1) ? ` × ${multLabel(it.mult)}` : ''} · P ${fmt(x.protein)} · C ${fmt(x.carbs)} · F ${fmt(x.fat)}${it.ml ? ` · ${waterText(x.ml)}` : ''}${x.caffeine ? ` · ${fmt(x.caffeine)} mg caffeine` : ''}${x.std ? ` · ${fmt1(x.std)} std` : ''}`;
+  const sub = `${esc(it.portion || 'portion not given')}${!same(it.mult, 1) ? ` × ${multLabel(it.mult)}` : ''} · P ${fmt1(x.protein)} · C ${fmt1(x.carbs)} · F ${fmt1(x.fat)}${it.ml ? ` · ${waterText(x.ml)}` : ''}${x.caffeine ? ` · ${fmt(x.caffeine)} mg caffeine` : ''}${x.std ? ` · ${fmt1(x.std)} std` : ''}`;
   return `<div class="item">
     <div class="ihead"><span class="iname">${kindTag ? `<span class="kind">${kindTag}</span>` : ''}${esc(it.name)}${it.mine ? '<span class="mine">your numbers</span>' : ''}</span><span class="ikcal num" id="ik-${i}">${fmt(x.kcal)}</span></div>
     <div class="isub num" id="is-${i}">${sub}</div>
@@ -1447,7 +1457,7 @@ function editSheet(R){
     <label class="fld" for="ed-caption"><span>Caption</span><input id="ed-caption" data-bind="caption" value="${esc(d.caption || '')}" maxlength="200" placeholder="Optional note"></label>
     ${onlyDrinks ? '' : `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) => `<button type="button" class="chip" data-act="meal" data-v="${k}" aria-pressed="${d.meal === k}" id="ml-${k}">${l}</button>`).join('')}</div>`}
     <div class="tgrid"><label class="fld" for="ed-time"><span>Time</span><input id="ed-time" type="time" data-bind="time" value="${esc(R.time)}"></label><label class="fld" for="ed-date"><span>Day</span><input id="ed-date" type="date" data-bind="date" value="${esc(R.date)}" max="${todayKey()}"></label></div>
-    <div class="tot" id="ed-tot"><b class="num">${fmt(t.kcal)} cal</b><span class="num">Protein ${fmt(t.protein)} g · Carbs ${fmt(t.carbs)} g · Fat ${fmt(t.fat)} g</span></div>
+    <div class="tot" id="ed-tot"><b class="num">${fmt(t.kcal)} cal</b><span class="num">Protein ${fmt1(t.protein)} g · Carbs ${fmt1(t.carbs)} g · Fat ${fmt1(t.fat)} g</span></div>
     ${R.isNew ? `<label class="check" for="ed-keep"><input type="checkbox" id="ed-keep" data-bind="keep"${R.keep ? ' checked' : ''}> Save as a one-tap meal</label>` : ''}
     <button type="button" class="primary" data-act="saveEdit" id="saveEdit"${d.items.length ? '' : ' disabled'}>${R.isNew ? `Add to ${esc(dayWord(R.date))}` : existing && existing.e.reviewed === false ? 'Looks right' : 'Save changes'}</button>
     ${!R.isNew ? `<div class="row2">
@@ -1464,7 +1474,7 @@ function refreshEdit(){
     if (s) s.textContent = `${it.portion || 'portion not given'}${!same(it.mult, 1) ? ` × ${multLabel(it.mult)}` : ''} · P ${fmt(x.protein)} · C ${fmt(x.carbs)} · F ${fmt(x.fat)}${it.ml ? ` · ${waterText(x.ml)}` : ''}${x.caffeine ? ` · ${fmt(x.caffeine)} mg caffeine` : ''}${x.std ? ` · ${fmt1(x.std)} std` : ''}`;
   });
   const t = sumItems(d.items), tot = $('#ed-tot');
-  if (tot) tot.innerHTML = `<b class="num">${fmt(t.kcal)} cal</b><span class="num">Protein ${fmt(t.protein)} g · Carbs ${fmt(t.carbs)} g · Fat ${fmt(t.fat)} g</span>`;
+  if (tot) tot.innerHTML = `<b class="num">${fmt(t.kcal)} cal</b><span class="num">Protein ${fmt1(t.protein)} g · Carbs ${fmt1(t.carbs)} g · Fat ${fmt1(t.fat)} g</span>`;
 }
 function openNewEdit(result, src, date, extra, when){
   const t = (when && when.t) || entryTime(date);
@@ -1526,12 +1536,12 @@ function labelSheet(R){
   return `${head('Nutrition label')}
     ${R.deleted ? `<p class="gone">Photo deleted. Only the numbers are kept.</p>` : ''}
     <label class="fld" for="lb-name"><span>Name</span><input id="lb-name" data-bind="name" value="${esc(R.name)}" maxlength="80"></label>
-    <p class="desc num">Per serving${R.serving ? ` (${esc(R.serving)})` : ''}: ${fmt(R.item.kcal)} cal · P ${fmt(R.item.protein)} g · C ${fmt(R.item.carbs)} g · F ${fmt(R.item.fat)} g${R.perContainer ? ` · ${fmt1(R.perContainer)} servings per container` : ''}</p>
+    <p class="desc num">Per serving${R.serving ? ` (${esc(R.serving)})` : ''}: ${fmt(R.item.kcal)} cal · P ${fmt1(R.item.protein)} g · C ${fmt1(R.item.carbs)} g · F ${fmt1(R.item.fat)} g${R.perContainer ? ` · ${fmt1(R.perContainer)} servings per container` : ''}</p>
     ${R.note ? `<p class="hint">${esc(R.note)}</p>` : ''}
     <div class="fld"><span>How many servings?</span><div class="chips">${opts.map(v => `<button type="button" class="chip" data-act="servings" data-v="${v}" aria-pressed="${same(R.servings, v)}" id="sv-n-${String(v).replace('.', '-')}">${fmt1(v)}</button>`).join('')}${R.perContainer > 1 ? `<button type="button" class="chip" data-act="servings" data-v="${R.perContainer}" aria-pressed="${same(R.servings, R.perContainer)}" id="sv-n-all">Whole package</button>` : ''}</div></div>
     <label class="fld" for="lb-custom"><span>Or type servings</span><input id="lb-custom" data-bind="custom" inputmode="decimal" value="${esc(R.custom || '')}" placeholder="e.g. 1.25"></label>
     ${R.item.kind === 'food' ? `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) => `<button type="button" class="chip" data-act="labelMeal" data-v="${k}" aria-pressed="${R.meal === k}" id="lm-${k}">${l}</button>`).join('')}</div>` : ''}
-    <div class="tot" id="lb-tot"><b class="num">${fmt(x.kcal)} cal</b><span class="num">Protein ${fmt(x.protein)} g · Carbs ${fmt(x.carbs)} g · Fat ${fmt(x.fat)} g</span></div>
+    <div class="tot" id="lb-tot"><b class="num">${fmt(x.kcal)} cal</b><span class="num">Protein ${fmt1(x.protein)} g · Carbs ${fmt1(x.carbs)} g · Fat ${fmt1(x.fat)} g</span></div>
     <button type="button" class="primary" data-act="saveLabel" id="saveLabel">Add to ${esc(dayWord(R.date))}</button>`;
 }
 function describeSheet(R){
@@ -1639,7 +1649,7 @@ ${leftText(S.date)}${foodHints()}
 ${mode === 'fit' ? 'Question: can they eat this without going over what is left? Estimate the whole serving shown or described in "items". Set verdict to "yes" if all of it fits, "adjust" if it fits with a smaller portion or a simple change, or "no" if even a reasonable portion would put them clearly over. Give a short headline and one or two sentences of advice. Set suggested_multiplier to the share of the serving that fits (1 if all of it, for example 0.5 for half) and describe that amount in suggested_portion.' : 'Question: how much of this should they eat to fit what is left today, leaving sensible room for the rest of the day? Estimate the whole serving in "items", then set suggested_multiplier (1 for all of it, 0.5 for half, and so on) and describe that amount in suggested_portion, like "all the chicken and half the rice". Set verdict to "yes". Give a short headline and one or two sentences of advice.'}` }];
       const r = await ask({ content, schema: ADVICE_SCHEMA, effort: 'medium', signal: readCtl.signal });
       if (!r || typeof r !== 'object') throw { kind: 'bad' };
-      const items = applyMine((Array.isArray(r.items) ? r.items : []).slice(0, 20).map(cleanItem));
+      const items = applyMine((Array.isArray(r.items) ? r.items : []).slice(0, 20).map(x => cleanItem(x)));
       R.result = { title: String(r.title || 'This').slice(0, 40), desc: String(r.description || '').slice(0, 240), items, verdict: ['yes', 'adjust', 'no'].includes(r.verdict) ? r.verdict : 'adjust', headline: String(r.headline || '').slice(0, 120), advice: String(r.advice || '').slice(0, 400), mult: num(r.suggested_multiplier) || 1, portion: String(r.suggested_portion || '').slice(0, 80) };
     } else if (mode === 'menu'){
       const content = [...await imageBlocks(R.photos.map(p => p.blob)), { type: 'text', text: `These are photos of a menu. ${leftText(S.date)}${R.text.trim() ? `\nThe person says: "${R.text.trim().slice(0, 300)}".` : ''}${foodHints()}
@@ -2513,7 +2523,7 @@ document.addEventListener('input', ev => {
   if (t.dataset.bind && R.kind === 'photo' && t.dataset.bind === 'time') R.timeSet = true;
   if (t.dataset.bind){ if (R.kind === 'edit' && ['title', 'caption'].includes(t.dataset.bind)) R.draft[t.dataset.bind] = t.type === 'checkbox' ? t.checked : t.value; else R[t.dataset.bind] = t.type === 'checkbox' ? t.checked : t.value;
     if (R.kind === 'sb'){ sbRefresh(); return; }
-    if (R.kind === 'label' && t.dataset.bind === 'custom'){ const n = num(t.value); if (n) { const it = { ...R.item, mult: n }, x = eff(it), tot = $('#lb-tot'); if (tot) tot.innerHTML = `<b class="num">${fmt(x.kcal)} cal</b><span class="num">Protein ${fmt(x.protein)} g · Carbs ${fmt(x.carbs)} g · Fat ${fmt(x.fat)} g</span>`; } }
+    if (R.kind === 'label' && t.dataset.bind === 'custom'){ const n = num(t.value); if (n) { const it = { ...R.item, mult: n }, x = eff(it), tot = $('#lb-tot'); if (tot) tot.innerHTML = `<b class="num">${fmt(x.kcal)} cal</b><span class="num">Protein ${fmt1(x.protein)} g · Carbs ${fmt1(x.carbs)} g · Fat ${fmt1(x.fat)} g</span>`; } }
     return; }
   if (t.dataset.mf){ R.manual[t.dataset.mf] = t.value; return; }
   if (t.dataset.f && R.kind === 'edit'){
