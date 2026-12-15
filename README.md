@@ -11,18 +11,18 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
 - **Say what it is and how much you ate.** After you snap or pick a photo, Fuel Log shows it with a box to describe it or say how much you ate, quick buttons for all, ¾, ½ or ¼ of it, and the meal and time. Claude counts only what you ate. (Turn off "Ask about each photo" in Settings and snapped photos go straight in, with a caption box above the camera button instead.)
 - **Nutrition labels.** Snap a label for exact numbers, then pick how many servings you had (or type it, like 1/2, 1 1/2 or ½). Label numbers keep their decimals (1.5 g fat stays 1.5 g, and 4 servings of 0.5 g is 2 g); photo estimates still round calories to the nearest 5.
 - **Describe it, or type the numbers.** Describe a meal in words, or enter exact numbers yourself.
-- **Drinks and water.** One-tap water sizes and common drinks. Coffee, tea, soda, juice, milk and energy drinks count toward your water by how much water is in them; alcohol doesn't. Alcohol is counted in US standard drinks. Caffeine has a daily total and a bedtime cutoff.
+- **Drinks and water.** One-tap water sizes and common drinks. Coffee, tea, soda, juice, milk and energy drinks count toward your water by how much water is in them; alcohol doesn't. Alcohol is counted in US standard drinks. Caffeine has a daily total and a bedtime cutoff; caffeine late at night, up to 4 AM, counts as after the cutoff.
 - **Should I eat this?** Ask whether something fits what's left today, how much of it to eat, which dishes on a menu are best (snap the menu), or for a snack idea that suits the time of day and your macros so far.
 - **Paste from Supper Board.** In Supper Board, send a meal with the servings you ate; on Today, tap "Paste from Supper Board" (or paste the text into the box if the phone won't let Fuel Log read the clipboard). You check the name, meal, day and servings, and the totals are the recipe's per-serving numbers times what you ate. If the recipe has a protein add-on, it's a switch that starts off; turning it on adds its protein and about 4 calories per gram of it. A meal that arrives without numbers is estimated by Claude from its ingredients (you check the estimate), or you type the numbers if there's no API key. The same meal can't be logged twice. The text format is in [docs/fuel-log-handoff.md](docs/fuel-log-handoff.md).
 - **Supper Board inbox (optional).** Sign in under Settings → Supper Board inbox with the same account as Supper Board, and meals you send from Supper Board show up for review when you open Fuel Log, with no copy and paste. "Not now" keeps a meal for later; it leaves the inbox once you add or discard it.
 - **Quick add.** One-tap meals you've saved, recent foods, and "repeat yesterday's lunch."  **+ My standard foods** on Today adds a starter set (protein shakes, banana, cottage cheese, Mamba, English muffins) to One tap in one go.
 - **It learns your numbers.** Correct an item once and Fuel Log uses your numbers the next time that same food in that same portion shows up. A different portion (2 bananas after you saved 1 medium) keeps Claude's own scaled numbers.
 - **Stats.** Daily, weekly and monthly calories, macros, water, alcohol and caffeine, compared with the period before.
-- **History.** Every day you've logged, and a search across everything you've eaten. All of it works offline.
+- **History.** Every day you've logged, and a search across everything you've eaten. All of it works offline. If Fuel Log is open on Today at midnight, it moves to the new day by itself (it stays put if you're looking at an earlier day).
 - **Targets.** Daily targets, a target helper (from age, height, weight, activity and goal), an optional weekly calorie budget, and optional fiber, sugar and sodium.
 - **Workout days.** A checkbox on Today adds extra calories and carbs on a day you work out. Set your usual workout days and it's checked for you; uncheck it on a day you skip.
 - **Reminders.** Meal and water reminders added to your phone's Calendar.
-- **Spreadsheets and backups.** Export every entry or daily totals as CSV. Save a backup file, or copy your log to the Home Screen app or another phone.
+- **Spreadsheets and backups.** Export every entry or daily totals as CSV. Save a backup file, or copy your log to the Home Screen app or another phone. Photos still waiting to be read aren't included, and Fuel Log says so when you back up. Restoring adds what's missing and never replaces what's already on the phone; an odd entry from an old backup (an unknown meal, no time, no day) is tidied up so it shows on a day you can open.
 
 ## Setting it up
 
@@ -47,7 +47,7 @@ Water, drinks, saved meals and typed numbers work without a key. Photos, labels,
 
 ## Your data
 
-Your log lives only on your phone, in the app's own storage. It isn't stored on a server.
+Your log lives only on your phone, in the app's own storage. It isn't stored on a server. If the phone won't let Fuel Log save (private browsing, or no free space), it tells you each time, at most every 10 seconds. If you cleared the Day or Time while editing an entry, the entry keeps the day and time it had; an entry saved that way by an older version is moved back to a real day the next time Fuel Log opens.
 
 If you turn on the Supper Board inbox and sign in, meals you send from Supper Board pass through the family's Supper Board database (Google Firebase, the same one Supper Board uses for family sync) on their way to Fuel Log, and are deleted from it once you log or discard them here. A meal you put off with "Not now" stays there until you do. Your log itself still stays only on your phone; nothing from Fuel Log is sent to Firebase. Firebase keeps its own sign-in on the phone; it isn't in backups. The API key stays on the phone too, and is left out of backups unless you choose to include it when moving to another phone. Save a backup now and then (Settings → Backup & move); Fuel Log reminds you after a week.
 

@@ -340,6 +340,12 @@ const keyOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate(
 const todayKey = () => keyOf(new Date());
 const parseKey = k => { const [y, m, d] = k.split('-').map(Number); return new Date(y, m - 1, d, 12); };
 const shiftKey = (k, n) => { const d = parseKey(k); d.setDate(d.getDate() + n); return keyOf(d); };
+// a real YYYY-MM-DD day (not "", not 2026-02-31)
+const isKey = k => typeof k === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(k) && keyOf(parseKey(k)) === k;
+const goodT = t => typeof t === 'number' && Number.isFinite(t) && isKey(keyOf(new Date(t)));
+// the day an entry with no good day belongs on: the day of its time if that's real and not in the future, else today
+const dayForT = t => { const k = goodT(t) ? keyOf(new Date(t)) : ''; return k && k <= todayKey() ? k : todayKey(); };
+const noonOf = k => parseKey(k).getTime();
 const fmt = n => Math.round(n || 0).toLocaleString('en-US');
 const fmt1 = n => (Math.round((n || 0) * 10) / 10).toLocaleString('en-US');
 const clone = o => JSON.parse(JSON.stringify(o));
@@ -436,7 +442,7 @@ const DEFAULT_SETTINGS = {
   remind: { meals: { breakfast: '08:00', lunch: '12:30', dinner: '18:30' }, mealOn: true, waterOn: true, waterFrom: '09:00', waterTo: '19:00', waterEvery: 2 },
 };
 const S = {
-  tab: 'today', date: todayKey(), wasToday: true,
+  tab: 'today', date: todayKey(), today: todayKey(), // today: the day it was when we last looked (see rollDay)
   days: new Map(), settings: clone(DEFAULT_SETTINGS), saved: [], foods: {}, meta: {}, queue: [], apiKey: '',
   caption: '', sheet: null, undo: null, viewStale: false, storeOK: true, keyStatus: '',
   statMode: 'week', statDate: todayKey(), q: '', histShown: 60, confirmDrop: null, calOffer: null,
@@ -462,7 +468,13 @@ async function idbAll(store){
   const d = await idb();
   return new Promise((res, rej) => { const out = [], r = d.transaction(store).objectStore(store).openCursor(); r.onsuccess = () => { const c = r.result; if (c){ out.push([c.key, c.value]); c.continue(); } else res(out); }; r.onerror = () => rej(r.error); });
 }
-const failSave = () => { if (S.storeOK){ S.storeOK = false; toast("Couldn't save on this phone. Check that the browser isn't in private mode."); } };
+// every failed save warns, but at most once every 10 seconds
+let failToastAt = -Infinity;
+const failSave = () => {
+  S.storeOK = false;
+  const n = Date.now(); if (n >= failToastAt && n - failToastAt < 10000) return;
+  failToastAt = n; toast("Couldn't save on this phone. Check that the browser isn't in private mode, and that the phone has free space.");
+};
 // returns a promise that says whether it was stored; lastSave holds the newest one (the Supper Board hook waits on it)
 function saveDay(date){
   const d = S.days.get(date);
@@ -475,7 +487,11 @@ const saveKV = (k, v) => idbPut('kv', k, v).catch(failSave);
 const saveSettings = () => { S.meta.settingsSaved = true; saveKV('settings', S.settings); saveKV('meta', S.meta); };
 const saveMeta = () => saveKV('meta', S.meta);
 async function loadAll(){
-  for (const [k, v] of await idbAll('days')) if (v && Array.isArray(v.entries)) S.days.set(String(k), { date: String(k), entries: v.entries, train: typeof v.train === 'boolean' ? v.train : undefined });
+  const bad = [];
+  for (const [k, v] of await idbAll('days')) if (v && Array.isArray(v.entries)){
+    if (isKey(String(k))) S.days.set(String(k), { date: String(k), entries: v.entries, train: typeof v.train === 'boolean' ? v.train : undefined }); else bad.push([k, v]);
+  }
+  try { await repairDays(bad); } catch (e){}
   const kv = Object.fromEntries(await idbAll('kv'));
   if (kv.settings) S.settings = mergeSettings(kv.settings);
   S.saved = Array.isArray(kv.saved) ? kv.saved : [];
@@ -485,6 +501,22 @@ async function loadAll(){
   S.sbImported = Array.isArray(kv.sbImported) ? kv.sbImported.filter(x => typeof x === 'string').slice(-500) : [];
   S.inboxOn = kv.inboxOn === true;
   S.queue = (await idbAll('queue')).map(([, v]) => v).filter(Boolean).sort((a, b) => a.t - b.t);
+}
+// entries stored under a day that isn't a real date move to the day of their time (else today); entries with no usable time get noon
+// of their day. Nothing is dropped: a bad day is deleted only after its entries are saved under the real one.
+async function repairDays(bad){
+  const touched = new Set(), num = t => typeof t === 'string' && t.trim() ? Number(t) : t;
+  for (const [, v] of bad) for (const e of v.entries){
+    if (!e || typeof e !== 'object') continue;
+    e.t = num(e.t);
+    const date = dayForT(e.t);
+    if (!goodT(e.t)) e.t = noonOf(date);
+    dayOf(date).entries.push(e); touched.add(date);
+  }
+  for (const [date, d] of S.days) for (const e of d.entries) if (e && typeof e === 'object' && !goodT(e.t)){ e.t = num(e.t); if (!goodT(e.t)) e.t = noonOf(date); touched.add(date); }
+  if (!touched.size && !bad.length) return;
+  const saved = await Promise.all([...touched].map(date => { S.days.get(date).entries.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0)); return saveDay(date); }));
+  if (saved.every(Boolean)) for (const [k] of bad) await idbDel('days', k);
 }
 function mergeSettings(s){
   const d = clone(DEFAULT_SETTINGS), o = Object.assign(d, s || {});
@@ -517,7 +549,12 @@ const hhmm = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.
 const timeOfHHMM = s => { const [h, m] = String(s).split(':').map(Number), d = new Date(); d.setHours(h || 0, m || 0, 0, 0); return d.toLocaleTimeString('en-US', { hour: 'numeric', minute: '2-digit' }); };
 function cutoffMinutes(){ const [h, m] = S.settings.bedtime.split(':').map(Number); return ((h * 60 + m - S.settings.cutoffHours * 60) % 1440 + 1440) % 1440; }
 const cutoffText = () => { const c = cutoffMinutes(); return timeOfHHMM(`${pad(Math.floor(c / 60))}:${pad(c % 60)}`); };
-function afterCutoff(t){ const d = new Date(t), m = d.getHours() * 60 + d.getMinutes(), c = cutoffMinutes(); return d.getHours() >= 4 && m >= c; }
+// from the cutoff until bedtime, and on to 4 AM when bedtime is at night (so 12:30 AM counts too)
+function afterCutoff(t){
+  const d = new Date(t), m = d.getHours() * 60 + d.getMinutes(), c = cutoffMinutes(), [bh, bm] = S.settings.bedtime.split(':').map(Number), bed = (bh * 60 + bm) || 0;
+  const since = (m - c + 1440) % 1440, toBed = (bed - c + 1440) % 1440, to4 = bed >= 960 || bed <= 240 ? (240 - c + 1440) % 1440 : 0;
+  return since < Math.max(toBed, to4);
+}
 
 // ===================================================================
 // totals and targets
@@ -903,7 +940,17 @@ function recentFoods(limit = 12){
 // ===================================================================
 // rendering
 // ===================================================================
+// midnight while the app is open: if you were looking at today, move to the new today
+function rollDay(){
+  const t = todayKey(), was = S.today;
+  if (t === was) return false;
+  S.today = t;
+  if (S.statDate === was) S.statDate = t;
+  if (S.date === was) S.date = t;
+  return true;
+}
 function render(){
+  rollDay();
   document.querySelectorAll('[data-tab]').forEach(b => b.setAttribute('aria-selected', String(b.dataset.tab === S.tab)));
   $('#netpill').hidden = navigator.onLine !== false;
   const v = $('#view'), a = document.activeElement;
@@ -1484,7 +1531,7 @@ function editSheet(R){
     <div class="tgrid"><label class="fld" for="ed-time"><span>Time</span><input id="ed-time" type="time" data-bind="time" value="${esc(R.time)}"></label><label class="fld" for="ed-date"><span>Day</span><input id="ed-date" type="date" data-bind="date" value="${esc(R.date)}" max="${todayKey()}"></label></div>
     <div class="tot" id="ed-tot"><b class="num">${fmt(t.kcal)} cal</b><span class="num">Protein ${fmt1(t.protein)} g · Carbs ${fmt1(t.carbs)} g · Fat ${fmt1(t.fat)} g</span></div>
     ${R.isNew ? `<label class="check" for="ed-keep"><input type="checkbox" id="ed-keep" data-bind="keep"${R.keep ? ' checked' : ''}> Save as a one-tap meal</label>` : ''}
-    <button type="button" class="primary" data-act="saveEdit" id="saveEdit"${d.items.length ? '' : ' disabled'}>${R.isNew ? `Add to ${esc(dayWord(R.date))}` : existing && existing.e.reviewed === false ? 'Looks right' : 'Save changes'}</button>
+    <button type="button" class="primary" data-act="saveEdit" id="saveEdit"${d.items.length ? '' : ' disabled'}>${R.isNew ? `Add to ${esc(dayWord(isKey(R.date) ? R.date : R.date0))}` : existing && existing.e.reviewed === false ? 'Looks right' : 'Save changes'}</button>
     ${!R.isNew ? `<div class="row2">
       <button type="button" class="btn" data-act="keepEntry" id="keepEntry"${saved ? ' disabled' : ''}>${saved ? 'Saved for one tap' : 'Save as a one-tap meal'}</button>
       ${existing && existing.date !== todayKey() ? `<button type="button" class="btn" data-act="copyToday" id="copyToday">Copy to today</button>` : `<button type="button" class="btn" data-act="copyAgain" id="copyAgain">Add it again</button>`}
@@ -1503,14 +1550,14 @@ function refreshEdit(){
 }
 function openNewEdit(result, src, date, extra, when){
   const t = (when && when.t) || entryTime(date);
-  openSheet(Object.assign({ kind: 'edit', isNew: true, date, time: hhmm(t), keep: false, editing: -1, fix: '', busy: false, fixError: '',
+  openSheet(Object.assign({ kind: 'edit', isNew: true, date, time: hhmm(t), date0: date, time0: hhmm(t), keep: false, editing: -1, fix: '', busy: false, fixError: '',
     draft: { title: result.title, desc: result.desc || '', caption: result.caption || '', items: result.items, meal: (when && when.meal) || mealFor(new Date(t)), confidence: result.confidence, note: result.note || '', src, exact: !!result.exact } }, extra || {}));
 }
 function openExistingEdit(id){
   const f = findEntry(id); if (!f) return;
   const e = f.e;
   if (e.status === 'pending' || e.status === 'failed'){ openSheet({ kind: 'failed', id }); return; }
-  openSheet({ kind: 'edit', isNew: false, entryId: id, date: f.date, time: hhmm(e.t), editing: -1, fix: '', busy: false, fixError: '', confirmDel: false,
+  openSheet({ kind: 'edit', isNew: false, entryId: id, date: f.date, time: hhmm(e.t), date0: f.date, time0: hhmm(e.t), editing: -1, fix: '', busy: false, fixError: '', confirmDel: false,
     draft: { title: e.title, desc: e.desc || '', caption: e.caption || '', items: clone(e.items), meal: e.meal || 'snack', confidence: e.confidence, note: e.note || '', src: e.src, exact: !!e.exact } });
 }
 function saveEdit(){
@@ -1519,8 +1566,10 @@ function saveEdit(){
   const items = d.items.map(it => { const o = { ...it }; delete o.edited; delete o.remember; return o; });
   const learned = learnFrom(d.items);
   const type = typeOf(items), title = (d.title || '').trim() || items[0].name;
-  const [hh, mm] = (R.time || '12:00').split(':').map(Number), when = parseKey(R.date); when.setHours(hh || 0, mm || 0, 0, 0);
-  const date = R.date > todayKey() ? todayKey() : R.date;
+  // a cleared Day or Time (the iOS picker's Clear) keeps what the entry had
+  const day = isKey(R.date) ? R.date : isKey(R.date0) ? R.date0 : isKey(S.date) ? S.date : todayKey(), date = day > todayKey() ? todayKey() : day;
+  const tm = /^\d{1,2}:\d{2}/.test(R.time || '') ? R.time : /^\d{1,2}:\d{2}/.test(R.time0 || '') ? R.time0 : '12:00';
+  const [hh, mm] = tm.split(':').map(Number), when = parseKey(date); when.setHours(hh || 0, mm || 0, 0, 0);
   if (R.isNew){
     const e = { id: newId(), t: when.getTime(), type, title, desc: d.desc, caption: (d.caption || '').trim(), items, src: d.src, exact: !!d.exact, reviewed: true, confidence: d.confidence, note: d.note };
     if (type === 'meal') e.meal = d.meal;
@@ -1778,10 +1827,11 @@ function photoSheet(R){
 }
 function photoCaption(R){ const a = AMOUNTS.find(x => x[0] === R.amount); return [a ? a[2] : '', (R.text || '').trim()].filter(Boolean).join('. ').slice(0, 300); }
 function photoTime(R){
-  const [hh, mm] = String(R.time || '').split(':').map(Number), d = parseKey(R.date);
-  if (isNaN(hh)) return entryTime(R.date);
-  d.setHours(hh, mm || 0, 0, 0);
-  return Math.min(d.getTime(), Date.now());
+  const date = isKey(R.date) ? R.date : isKey(S.date) ? S.date : todayKey();
+  if (!/^\d{1,2}:\d{2}/.test(String(R.time || ''))) return entryTime(date);
+  const [hh, mm] = String(R.time).split(':').map(Number), d = parseKey(date);
+  d.setHours(hh || 0, mm || 0, 0, 0);
+  return Number.isFinite(d.getTime()) ? Math.min(d.getTime(), Date.now()) : entryTime(date);
 }
 async function onCoachPhotos(files){
   const R = S.sheet; if (!R || R.kind !== 'coach') return;
@@ -1801,6 +1851,12 @@ function backupObject(withKey){
   if (withKey && S.apiKey) o.apiKey = S.apiKey;
   return o;
 }
+// photos and descriptions still waiting to be read aren't in a backup or a copy; say so
+function unreadNote(){
+  const p = S.queue.filter(q => q.kind === 'photo').length, o = S.queue.length - p;
+  const what = [p && plural(p, 'photo'), o && plural(o, 'description')].filter(Boolean).join(' and ');
+  return what ? ` ${what} still waiting to be read ${S.queue.length === 1 ? "isn't" : "aren't"} in it.` : '';
+}
 function markBackedUp(){ S.meta.lastBackup = new Date().toISOString(); S.meta.backupDays = [...S.days.values()].filter(d => d.entries.length).length; S.meta.snooze = 0; saveMeta(); }
 async function shareOrSave(name, type, text){
   const file = new File([text], name, { type });
@@ -1813,23 +1869,48 @@ async function shareOrSave(name, type, text){
 }
 async function saveBackupFile(){
   const r = await shareOrSave(`fuel-log-backup-${todayKey()}.json`, 'application/json', JSON.stringify(backupObject(false)));
-  if (r !== 'cancelled'){ markBackedUp(); toast(r === 'shared' ? 'Backup ready. Save it to Files.' : 'Backup saved'); render(); }
+  if (r !== 'cancelled'){ markBackedUp(); toast((r === 'shared' ? 'Backup ready. Save it to Files.' : 'Backup saved.') + unreadNote()); render(); }
+}
+// a restored entry that the app can show, open and delete: odd values are fixed, good ones are left exactly as they were
+const ITEM_NUM = [...NUTR, 'ml', 'std'];
+function normEntry(e, date){
+  const o = { ...e }, n = v => { const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(x) ? x : 0; };
+  o.items = e.items.filter(it => it && typeof it === 'object' && !Array.isArray(it)).map(it => {
+    const c = { ...it };
+    for (const k of ITEM_NUM) if (k in c && !(typeof c[k] === 'number' && Number.isFinite(c[k]))) c[k] = n(c[k]);
+    if ('mult' in c && !(typeof c.mult === 'number' && Number.isFinite(c.mult) && c.mult > 0)){ const m = n(c.mult); if (m > 0) c.mult = m; else delete c.mult; }
+    if (typeof c.name !== 'string') c.name = c.name == null ? 'Item' : String(c.name);
+    return c;
+  });
+  if (!['meal', 'drink', 'water'].includes(o.type)) o.type = o.items.length && o.items.every(it => ['food', 'drink', 'water'].includes(it.kind)) ? typeOf(o.items) : 'meal';
+  if (o.type === 'meal' && !MEALS.some(([k]) => k === o.meal)) o.meal = 'snack';
+  const t = typeof o.t === 'string' && o.t.trim() ? Number(o.t) : o.t;
+  o.t = goodT(t) ? t : noonOf(date);
+  if (typeof o.title !== 'string') o.title = o.items[0] ? o.items[0].name : 'Entry';
+  return o;
 }
 function restoreText(text){
   let o;
   try { o = JSON.parse(String(text || '').trim()); } catch (e){ toast("That doesn't look like a Fuel Log backup."); return false; }
   if (!o || typeof o !== 'object' || !Array.isArray(o.days)){ toast("That doesn't look like a Fuel Log backup."); return false; }
-  let nd = 0, ne = 0;
+  // group by day first: entries from a day that isn't a real date go to the day of their time (else today)
+  const groups = new Map(), grp = k => { if (!groups.has(k)) groups.set(k, { entries: [], train: undefined }); return groups.get(k); };
   for (const d of o.days){
-    if (!d || !/^\d{4}-\d{2}-\d{2}$/.test(d.date) || !Array.isArray(d.entries)) continue;
-    const mine = S.days.get(d.date), have = new Set(mine ? mine.entries.map(e => e.id) : []);
-    const add = d.entries.filter(e => e && e.id && Array.isArray(e.items) && !have.has(e.id) && !e.status);
-    if (!add.length && !(d.train != null && (!mine || mine.train == null))) continue;
+    if (!d || !Array.isArray(d.entries)) continue;
+    const good = isKey(d.date);
+    if (good){ const g = grp(d.date); if (typeof d.train === 'boolean' && g.train == null) g.train = d.train; }
+    for (const e of d.entries) if (e && typeof e === 'object' && e.id && Array.isArray(e.items) && !e.status){ const k = good ? d.date : dayForT(e.t); grp(k).entries.push(normEntry(e, k)); }
+  }
+  let nd = 0, ne = 0;
+  for (const [date, g] of groups){
+    const mine = S.days.get(date), have = new Set(mine ? mine.entries.map(e => e.id) : []);
+    const add = g.entries.filter(e => !have.has(e.id) && have.add(e.id));
+    if (!add.length && !(g.train != null && (!mine || mine.train == null))) continue;
     if (!mine) nd++;
-    const day = dayOf(d.date);
+    const day = dayOf(date);
     day.entries.push(...add); day.entries.sort((a, b) => a.t - b.t);
-    if (typeof d.train === 'boolean' && day.train == null) day.train = d.train;
-    ne += add.length; saveDay(d.date);
+    if (g.train != null && day.train == null) day.train = g.train;
+    ne += add.length; saveDay(date);
   }
   let nsv = 0;
   if (Array.isArray(o.saved)){ const have = new Set(S.saved.map(m => m.id)); const add = o.saved.filter(m => m && m.id && !have.has(m.id)); if (add.length){ const before = S.saved.length; S.saved = [...S.saved, ...add].slice(0, 60); nsv = S.saved.length - before; saveKV('saved', S.saved); } }
@@ -1915,7 +1996,7 @@ function toast(msg, undo){
   el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button" data-act="undo" id="toast-undo">Undo</button>' : ''}`;
   el.hidden = false; S.undo = undo || null;
   clearTimeout(toastT);
-  toastT = setTimeout(() => { el.hidden = true; S.undo = null; }, undo ? 6000 : 3200);
+  toastT = setTimeout(() => { el.hidden = true; S.undo = null; }, undo ? 6000 : msg.length > 70 ? 5500 : 3200);
 }
 
 // ===================================================================
@@ -2290,6 +2371,7 @@ function inboxPanel(){
 // events
 // ===================================================================
 document.addEventListener('click', ev => {
+  if (rollDay()) render(); // a tap just after midnight acts on the new day
   const tab = ev.target.closest('[data-tab]');
   if (tab){ setTab(tab.dataset.tab); return; }
   const b = ev.target.closest('[data-act]');
@@ -2397,7 +2479,7 @@ document.addEventListener('click', ev => {
       renderSheet(); break;
     }
     case 'phAdd': case 'phLabel': {
-      const label = act === 'phLabel', blob = R.blob, date = R.date, t = photoTime(R), meal = R.meal;
+      const label = act === 'phLabel', blob = R.blob, date = isKey(R.date) ? R.date : S.date, t = photoTime(R), meal = R.meal;
       const caption = label ? (R.text || '').trim() : photoCaption(R);
       closeSheet();
       if (!S.apiKey || navigator.onLine === false || (st.quick && !label)){
@@ -2507,8 +2589,8 @@ document.addEventListener('click', ev => {
     case 'backup': saveBackupFile(); break;
     case 'copyAll': {
       const text = JSON.stringify(backupObject(!!S.incKey));
-      const done = () => { markBackedUp(); toast(isIOS && !standalone() ? 'Copied. Now open Fuel Log from your Home Screen and paste it.' : 'Copied your log'); render(); };
-      const fallback = () => { S.pasteOpen = true; S.pasteText = text; render(); toast('Copy the text in the box, then paste it on the other side.'); };
+      const done = () => { markBackedUp(); toast((isIOS && !standalone() ? 'Copied. Now open Fuel Log from your Home Screen and paste it.' : 'Copied your log.') + unreadNote()); render(); };
+      const fallback = () => { S.pasteOpen = true; S.pasteText = text; render(); toast('Copy the text in the box, then paste it on the other side.' + unreadNote()); };
       try { navigator.clipboard.writeText(text).then(done, fallback); } catch (e){ fallback(); }
       break;
     }
@@ -2597,8 +2679,8 @@ document.addEventListener('keydown', ev => {
 document.addEventListener('focusout', () => { setTimeout(() => { const a = document.activeElement; if (S.viewStale && !(a && $('#view').contains(a) && a.matches('input:not([type=checkbox]), textarea, select'))) render(); }, 400); });
 document.addEventListener('toggle', ev => { if (ev.target.id === 'helper') S.helperOpen = ev.target.open; }, true);
 document.addEventListener('visibilitychange', () => {
-  if (document.visibilityState === 'hidden'){ S.wasToday = S.date === todayKey(); return; }
-  if (S.wasToday && S.date !== todayKey()){ S.date = todayKey(); }
+  if (document.visibilityState === 'hidden') return;
+  rollDay();
   render(); processQueue(); ibWake();
 });
 window.addEventListener('online', () => { S.queue.forEach(q => { if (q.error && q.error.kind === 'offline') q.error = null; }); render(); processQueue(); ibWake(); });
@@ -2615,6 +2697,7 @@ window.addEventListener('offline', () => render());
   try { if (!S.meta.persistAsked && navigator.storage && navigator.storage.persist){ S.meta.persistAsked = true; saveMeta(); navigator.storage.persist(); } } catch (e){}
   if ('serviceWorker' in navigator && window.isSecureContext && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
   setTimeout(processQueue, 800);
+  setInterval(() => { if (rollDay()) render(); }, 60000);
   if (S.storeOK) ibWake();
 })();
 })();
