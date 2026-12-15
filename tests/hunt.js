@@ -1,5 +1,6 @@
 // Real-day bug hunt: entries on an earlier day get their meal's usual time, water amounts read the way they were typed, tiny or
 // unit-less amounts in the ml setting are questioned, CSV grams keep a decimal, and closing, stopping, discarding or removing has Undo.
+// Also: the caffeine cutoff warning on typed and checked-over drinks, the day in the late-night toast, and Undo for remembered numbers and helper targets.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/hunt.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -56,12 +57,13 @@ const hm = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.ge
       await ctx.route(/gstatic\.com\/firebasejs\//, r => r.abort());
       await ctx.route('https://api.anthropic.com/**', async r => {
         if (opts.hold) return opts.hold(r);
+      const meal = opts.meal || MEAL;
         r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'msg_1', type: 'message', role: 'assistant', model: 'x',
-          stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text: JSON.stringify(MEAL) }], usage: { input_tokens: 1, output_tokens: 1 } }) });
+          stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text: JSON.stringify(meal) }], usage: { input_tokens: 1, output_tokens: 1 } }) });
       });
       const pg = await ctx.newPage();
       pg.on('pageerror', e => errors.push(String(e)));
-      await pg.clock.install({ time: AT });
+      await pg.clock.install({ time: opts.at || AT });
       await pg.goto(URL0); await pg.waitForSelector('#sbPaste');
       const kv = { ...(opts.key ? { secret: 'sk-test' } : {}), ...(opts.kv || {}) };
       if (opts.key || opts.settings) kv.settings = { quick: false, ...(opts.settings || {}) };
@@ -221,6 +223,64 @@ const hm = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.ge
       await paste(pg, p); await pg.waitForTimeout(300);
       const msg = await pg.textContent('#sheet');
       ok(/Already logged/.test(msg) && /deleted from your log/.test(msg) && /Send to Fuel Log/.test(msg), 'a deleted meal pasted again says how to log it again');
+      await ctx.close();
+    });
+
+    await section('A caffeinated drink typed by hand or checked over after the cutoff says so', async () => {
+      const COFFEE = { ...MEAL, title: 'Cold brew', items: [item({ name: 'Cold brew', portion: '16 oz', kind: 'drink', drink_type: 'coffee', ml: 473,
+        caffeine_mg: 200, kcal: 5, protein: 0, carbs: 0, fat: 0 })] };
+      const { ctx, pg } = await open({ key: true, settings: { caffeine: true }, at: new Date(2026, 11, 15, 21, 5), meal: COFFEE });
+      await pg.click('#describe'); await pg.click('#ds-manual'); await pg.waitForSelector('#mn-name');
+      await pg.fill('#mn-name', 'Cold brew'); await pg.fill('#mn-kcal', '5'); await pg.fill('#mn-caffeine', '200');
+      await pg.click('#mn-drink'); await pg.fill('#mn-amt', '16'); await pg.click('#mn-add'); await gone(pg);
+      ok(/after your .* caffeine cutoff/.test(await toastText(pg)), 'typed numbers: ' + await toastText(pg));
+      await pg.click('#describe'); await pg.fill('#ds-text', 'cold brew'); await pg.click('#ds-read'); await pg.waitForSelector('#saveEdit');
+      await pg.click('#saveEdit'); await gone(pg);
+      ok(/after your .* caffeine cutoff/.test(await toastText(pg)), 'checked over: ' + await toastText(pg));
+      await ctx.close();
+    });
+
+    await section('After midnight, a meal that goes on yesterday says so when it is added', async () => {
+      const { ctx, pg } = await open({ key: true, at: new Date(2026, 11, 16, 0, 35) });
+      await pg.click('#describe'); await pg.fill('#ds-text', 'chili'); await pg.click('#ds-read'); await pg.waitForSelector('#saveEdit');
+      await pg.click('#saveEdit'); await gone(pg);
+      ok(/Added Chili to yesterday/.test(await toastText(pg)), 'the toast names the day: ' + await toastText(pg));
+      await ctx.close();
+    });
+
+    await section('Undo after "remembered your numbers" also puts the remembered numbers back', async () => {
+      const foods = { chili: { name: 'Chili', portion: '1 bowl', kind: 'food', ml: 0, kcal: 400, protein: 25, carbs: 30, fat: 15, updated: 1 } };
+      const { ctx, pg } = await open({ key: true, kv: { foods } });
+      await pg.click('#describe'); await pg.fill('#ds-text', 'chili'); await pg.click('#ds-read'); await pg.waitForSelector('#saveEdit');
+      await pg.click('#ed-0'); await pg.fill('#f-0-kcal', '4000'); await pg.click('#saveEdit'); await gone(pg);
+      ok(/remembered your numbers/.test(await toastText(pg)) && ((await kvGet(pg, 'foods')) || {}).chili.kcal === 4000, 'the typo is remembered at first');
+      await undo(pg);
+      let f = (await kvGet(pg, 'foods')) || {};
+      ok((await dbEntries(pg)).length === 0 && f.chili && f.chili.kcal === 400, `Undo removes the entry and keeps 400, not 4000 (${f.chili && f.chili.kcal})`);
+      await pg.click('#describe'); await pg.fill('#ds-text', 'tacos'); await pg.click('#ds-read'); await pg.waitForSelector('#saveEdit');
+      await pg.click('#ed-0'); await pg.fill('#f-0-name', 'Tacos'); await pg.fill('#f-0-kcal', '500'); await pg.click('#saveEdit'); await gone(pg);
+      await pg.waitForTimeout(300);
+      const e = (await dbEntries(pg))[0];
+      await pg.click(`[data-act="open"][data-id="${e.id}"]`); await pg.waitForSelector('#saveEdit');
+      await pg.click('#ed-0'); await pg.fill('#f-0-kcal', '5000'); await pg.click('#saveEdit'); await gone(pg);
+      await undo(pg);
+      f = (await kvGet(pg, 'foods')) || {};
+      ok(f.tacos && f.tacos.kcal === 500, `Undo on a saved change keeps the tacos at 500 (${f.tacos && f.tacos.kcal})`);
+      ok((await dbEntries(pg))[0].items[0].kcal === 500, 'and the entry is back at 500');
+      await ctx.close();
+    });
+
+    await section('"Use these targets" has Undo, and a half-hour caffeine cutoff is kept', async () => {
+      const helper = { sex: 'female', age: 30, hUnit: 'cm', cm: 165, wUnit: 'kg', weight: 60, activity: 'light', goal: 'maintain' };
+      const { ctx, pg } = await open({ settings: { kcal: 1850, protein: 140, carbs: 170, fat: 60, helper, caffeine: true }, kv: { meta: { settingsSaved: true } } });
+      await pg.click('#tab-settings'); await pg.waitForSelector('#helper');
+      await pg.click('#helper summary'); await pg.waitForSelector('#useHelper'); await pg.click('#useHelper'); await pg.waitForTimeout(200);
+      ok(((await kvGet(pg, 'settings')) || {}).kcal !== 1850, 'the helper sets new targets');
+      await undo(pg);
+      const st = (await kvGet(pg, 'settings')) || {};
+      ok(st.kcal === 1850 && st.protein === 140 && st.carbs === 170 && st.fat === 60, `Undo puts 1850/140/170/60 back (${st.kcal}/${st.protein}/${st.carbs}/${st.fat})`);
+      await pg.fill('#c-hours', '8.5'); await pg.click('#saveCaffeine'); await pg.waitForTimeout(200);
+      ok(((await kvGet(pg, 'settings')) || {}).cutoffHours === 8.5 && /2:00 PM/.test(await toastText(pg)), '8.5 hours before 10:30 PM is 2:00 PM: ' + await toastText(pg));
       await ctx.close();
     });
 

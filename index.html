@@ -1482,15 +1482,15 @@ async function retryQueued(entryId){
 // ===================================================================
 // adding entries
 // ===================================================================
+// ". It's after your 2:30 PM caffeine cutoff." for a caffeinated entry logged after the cutoff, else ''
+const cafNote = e => S.settings.caffeine && sumItems(e.items).caffeine > 0 && afterCutoff(e.t) ? `. It's after your ${cutoffText()} caffeine cutoff.` : '';
 function addEntry(date, e, quiet){
   if (S.readOnly){ toast(RO_MSG); render(); return e; } // never show an entry that can't be saved
   const d = dayOf(date);
   d.entries.push(e); d.entries.sort((a, b) => a.t - b.t);
   saveDay(date);
   if (!quiet){
-    const x = sumItems(e.items);
-    if (x.caffeine > 0 && S.settings.caffeine && afterCutoff(e.t)) toast(`Added ${e.title}. It's after your ${cutoffText()} caffeine cutoff.`, () => removeEntry(e.id));
-    else toast(`Added ${e.title}`, () => removeEntry(e.id));
+    toast(`Added ${e.title}${cafNote(e)}`, () => removeEntry(e.id));
   }
   render();
   return e;
@@ -1570,6 +1570,16 @@ function keepAsSaved(e){
   S.saved = [...S.saved, { id: newId(), from: e.id, title: e.title, type: e.type, desc: e.desc || '', exact: !!e.exact, items: clone(e.items) }];
   saveKV('saved', S.saved);
   return true;
+}
+// the remembered numbers the items about to be learned would replace; the returned function puts them back as they were
+function foodsSnapshot(items){
+  const keys = [...new Set(items.filter(it => it.edited && it.remember !== false).map(it => norm(it.name)))];
+  const had = keys.map(k => [k, Object.prototype.hasOwnProperty.call(S.foods, k) ? clone(S.foods[k]) : null]);
+  return () => {
+    if (!had.length) return;
+    for (const [k, f] of had){ if (f) S.foods[k] = f; else delete S.foods[k]; }
+    saveKV('foods', S.foods);
+  };
 }
 function learnFrom(items){
   let n = 0;
@@ -2530,7 +2540,7 @@ function saveEdit(){
   const bad = [...document.querySelectorAll('#sheet input[data-f]')].filter(t => t.dataset.f !== 'name' && t.dataset.f !== 'portion' && t.dataset.f !== 'remember' && numBad(t));
   if (bad.length){ bad.forEach(t => fieldErr(t, true)); bad[0].focus(); toast("One of the numbers can't be read. Fix it first."); return; }
   const items = d.items.map(it => { const o = { ...it }; delete o.edited; delete o.remember; return o; });
-  const learned = learnFrom(d.items);
+  const foodsBack = foodsSnapshot(d.items), learned = learnFrom(d.items);
   const type = typeOf(items), title = (d.title || '').trim() || items[0].name;
   // a cleared Day or Time (the iOS picker's Clear) keeps what the entry had
   const day = isKey(R.date) ? R.date : isKey(R.date0) ? R.date0 : isKey(S.date) ? S.date : todayKey(), date = day > todayKey() ? todayKey() : day;
@@ -2559,7 +2569,8 @@ function saveEdit(){
     const undo = swapIn(e.id, R.replaces);
     if (R.keep) keepAsSaved(e);
     closeSheet();
-    toast(`Added ${title}${learned ? ' and remembered your numbers' : ''}`, () => { undo(); if (sb) sbUndo(sb.item || sb); });
+    const where = date !== S.date ? ` to ${dayWord(date)}` : '';
+    toast(`Added ${title}${where}${learned ? ' and remembered your numbers' : ''}${cafNote(e)}`, () => { undo(); foodsBack(); if (sb) sbUndo(sb.item || sb); });
     if (sb) sbNext();
     return;
   }
@@ -2570,7 +2581,7 @@ function saveEdit(){
   putEntry(e.id, e, date);
   closeSheet();
   // Undo puts the old version back, on its old day
-  toast(date !== from ? `Moved to ${dayWord(date)}` : learned ? 'Saved, and remembered your numbers' : 'Saved', () => putEntry(e.id, prev, from));
+  toast(date !== from ? `Moved to ${dayWord(date)}` : learned ? 'Saved, and remembered your numbers' : 'Saved', () => { putEntry(e.id, prev, from); foodsBack(); });
 }
 function failedSheet(R){
   const f = findEntry(R.id); if (!f) return `${head('Entry')}<p>This entry was removed.</p>`;
@@ -3864,7 +3875,7 @@ document.addEventListener('click', ev => {
       closeSheet(); addEntry(date, e, true);
       if (sb) sbSaved(sb.p.id, sb.source);
       const undo = swapIn(e.id, old);
-      toast(`Added ${e.title}${date !== S.date ? ` to ${dayWord(date)}` : ''}`, () => { undo(); if (sb) sbUndo(sb.item || sb); });
+      toast(`Added ${e.title}${date !== S.date ? ` to ${dayWord(date)}` : ''}${cafNote(e)}`, () => { undo(); if (sb) sbUndo(sb.item || sb); });
       if (sb) sbNext();
       break;
     }
@@ -4081,10 +4092,13 @@ document.addEventListener('click', ev => {
     case 'useHelper': {
       const r = helperCalc(st.helper);
       if (!r.ok) break;
+      const before = { kcal: st.kcal, protein: st.protein, carbs: st.carbs, fat: st.fat }, wasSaved = !!S.meta.settingsSaved;
       Object.assign(st, { kcal: r.kcal, protein: r.protein, carbs: r.carbs, fat: r.fat });
       saveSettings();
       render();
-      toast('Targets set from the helper');
+      toast('Targets set from the helper', () => {
+        Object.assign(S.settings, before); saveSettings(); if (!wasSaved){ S.meta.settingsSaved = false; saveKV('meta', S.meta); } render();
+      });
       break;
     }
     case 'hUnit':
@@ -4143,7 +4157,7 @@ document.addEventListener('click', ev => {
       st.caffeineMax = Math.round(a[0]) || 400;
       const bt = ($('#c-bed') || {}).value;
       if (/^\d{2}:\d{2}$/.test(bt || '')) st.bedtime = bt;
-      st.cutoffHours = Math.min(16, Math.max(0, Math.round(a[1])));
+      st.cutoffHours = Math.min(16, Math.max(0, Math.round(a[1] * 2) / 2));
       saveSettings();
       render();
       toast(`Caffeine cutoff: ${cutoffText()}`);
