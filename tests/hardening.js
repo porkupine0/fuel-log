@@ -111,6 +111,22 @@ const GOOD = { id: 'g1', title: 'Good oats', type: 'meal', desc: '', exact: fals
       await ctx.close();
     } catch (e){ ok(false, String(e && e.message).split('\n')[0]); }
 
+    // ------------------------------------------------------------ restore never changes an entry the app itself could have made
+    try {
+      const { ctx, page } = await newPage();
+      const noon = ago(0).t;
+      const cookies = { name: 'Cookies', portion: '1 cookie', kind: 'food', kcal: 70, protein: 1, carbs: 9, fat: 3.5, mult: 12, exact: true };
+      const chili = { name: 'Chili', portion: '20 servings (recipe makes 20)', kind: 'food', kcal: 140000, protein: 30000, carbs: 20000, fat: 20000 };
+      const bk = { kind: 'fuel-log-backup', version: 1, days: [{ date: TODAY, entries: [
+        { id: 'rt1', t: noon, type: 'meal', meal: 'lunch', title: 'Cookies', items: [cookies] },
+        { id: 'rt2', t: noon + 1000, type: 'meal', meal: 'dinner', title: 'Chili', items: [chili] }] }] };
+      await page.evaluate(t => restoreText(t), JSON.stringify(bk)); await settle(page);
+      const r = await page.evaluate(() => [findEntry('rt1').e.items[0], findEntry('rt2').e.items[0]]);
+      ok(JSON.stringify(r[0]) === JSON.stringify(cookies), 'a label entry at 12 servings comes back exactly as it was');
+      ok(JSON.stringify(r[1]) === JSON.stringify(chili), 'a 20-serving Supper Board meal (140,000 cal) comes back exactly as it was');
+      await ctx.close();
+    } catch (e){ ok(false, String(e && e.message).split('\n')[0]); }
+
     // ------------------------------------------------------------ #12 restored numbers are clamped
     try {
       const { ctx, page } = await newPage();
@@ -123,7 +139,7 @@ const GOOD = { id: 'g1', title: 'Good oats', type: 'meal', desc: '', exact: fals
       const r = await page.evaluate(() => ({ neg: findEntry('neg1').e.items.map(i => i.kcal), big: findEntry('big1').e.items[0] }));
       ok(r.neg[0] === 0 && r.neg[1] === 100, `kcal -500 restored as 0 (got ${r.neg})`);
       ok(r.big.ml === 0 && r.big.std === 0, 'negative ml and standard drinks restored as 0');
-      ok(r.big.kcal > 0 && r.big.kcal <= 100000 && r.big.caffeine <= 100000 && r.big.mult <= 100, 'huge numbers are capped');
+      ok(r.big.kcal > 0 && r.big.kcal <= 150000 && r.big.caffeine <= 20000 && r.big.mult <= 1000, 'huge numbers are capped');
       ok(r.big.extra === 'x' && r.big.alcohol === true, 'unknown and other fields are kept');
       const t = await page.evaluate(() => dayTotals(S.date));
       ok(t.kcal >= 100 && Number.isFinite(t.kcal), `the day total is not negative (got ${t.kcal})`);

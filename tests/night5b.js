@@ -91,22 +91,22 @@ const dbEntries = pg => pg.evaluate(() => new Promise(res => {
       await ctx.close();
     });
 
-    await section('#4 per-item caps: about 10,000 cal and 1,000 g, and the README says the same', async () => {
+    await section('per-item caps sit just above what the app can log (150,000 cal, 50,000 g), and the README says the same', async () => {
       const { ctx, pg } = await open();
       const r = await pg.evaluate(() => {
         const n = normItem({ name: 'x', kcal: '1e9', protein: 5000, carbs: 1e9, fat: 999, fiber: 400, sugar: 3000, sodium: 1e9, caffeine: 1e9, ml: 1e9, std: 1e9, mult: 100 });
         const f = normItem({ name: 'y', kcal: 9999, protein: 120, carbs: 250, fat: 80, sodium: 2300, caffeine: 400, ml: 1000, std: 4, mult: 2 });
         return { n, f };
       });
-      ok(r.n.kcal === 10000, 'kcal 1e9 is capped at 10,000 (got ' + r.n.kcal + ')');
-      ok(r.n.protein <= 1000 && r.n.carbs <= 1000 && r.n.fat === 999 && r.n.sugar <= 1000 && r.n.fiber === 400, 'grams are capped at about 1,000: ' + JSON.stringify([r.n.protein, r.n.carbs, r.n.fat, r.n.sugar]));
-      ok(r.n.sodium <= 20000 && r.n.caffeine <= 2000 && r.n.ml <= 5000 && r.n.std <= 50 && r.n.mult <= 10, 'sodium, caffeine, ml, standard drinks and the multiplier are capped to sane values: ' + JSON.stringify([r.n.sodium, r.n.caffeine, r.n.ml, r.n.std, r.n.mult]));
+      ok(r.n.kcal === 150000, 'kcal 1e9 is capped at 150,000 (got ' + r.n.kcal + ')');
+      ok(r.n.protein === 5000 && r.n.carbs === 50000 && r.n.fat === 999 && r.n.sugar === 3000 && r.n.fiber === 400, 'grams are capped at 50,000, real values kept: ' + JSON.stringify([r.n.protein, r.n.carbs, r.n.fat, r.n.sugar]));
+      ok(r.n.sodium === 200000 && r.n.caffeine === 20000 && r.n.ml === 50000 && r.n.std === 500 && r.n.mult === 100, 'sodium, caffeine, ml, standard drinks and the multiplier are capped to sane values: ' + JSON.stringify([r.n.sodium, r.n.caffeine, r.n.ml, r.n.std, r.n.mult]));
       ok(r.f.kcal === 9999 && r.f.protein === 120 && r.f.sodium === 2300 && r.f.caffeine === 400 && r.f.ml === 1000 && r.f.std === 4 && r.f.mult === 2, 'ordinary numbers pass through untouched');
       await pg.evaluate(t => restoreText(t), backup([ent({ id: 'big', items: [{ name: 'Oops', kind: 'food', kcal: '1e9', protein: 1, carbs: 1, fat: 1 }] })]));
       await pg.waitForTimeout(300);
-      ok(await pg.evaluate(() => findEntry('big').e.items[0].kcal) === 10000, 'a restored "1e9" calorie entry is 10,000 at most');
+      ok(await pg.evaluate(() => findEntry('big').e.items[0].kcal) === 150000, 'a restored "1e9" calorie entry is 150,000 at most');
       const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
-      ok(!/50,000/.test(readme) && /10,000 cal/.test(readme) && /1,000 g/.test(readme), 'the README names the 10,000 cal and 1,000 g per-item caps');
+      ok(/150,000 cal/.test(readme) && /50,000 g/.test(readme), 'the README names the 150,000 cal and 50,000 g per-item caps');
       await ctx.close();
     });
 

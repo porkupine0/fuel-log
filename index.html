@@ -925,7 +925,8 @@ function afterCutoff(t){
 // ===================================================================
 // ===== checking restored and stored data. Odd values are fixed; good ones and unknown fields are kept as they were.
 // a number (or numeric string) from 0 up to a sane cap per item, for 1×; anything else is 0
-const NUM_MAX = { kcal: 10000, protein: 1000, carbs: 1000, fat: 1000, fiber: 500, sugar: 1000, sodium: 20000, caffeine: 2000, ml: 5000, std: 50 };
+// above anything the app itself can log (a 20-serving Supper Board meal reaches 140,000 cal), so restore never changes a real entry
+const NUM_MAX = { kcal: 150000, protein: 50000, carbs: 50000, fat: 50000, fiber: 5000, sugar: 50000, sodium: 200000, caffeine: 20000, ml: 50000, std: 500 };
 const ITEM_NUM = [...NUTR, 'ml', 'std'];
 const toNum = v => { const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(x) ? x : 0; };
 const okNum = (k, v) => typeof v === 'number' && v >= 0 && v <= NUM_MAX[k];
@@ -933,7 +934,7 @@ const fixNum = (k, v) => okNum(k, v) ? v : Math.min(NUM_MAX[k], Math.max(0, toNu
 function normItem(it){
   const c = { ...it };
   for (const k of ITEM_NUM) if (k in c) c[k] = fixNum(k, c[k]);
-  if ('mult' in c && !(typeof c.mult === 'number' && c.mult > 0 && c.mult <= 10)){ const m = Math.min(10, toNum(c.mult)); if (m > 0) c.mult = m; else delete c.mult; }
+  if ('mult' in c && !(typeof c.mult === 'number' && c.mult > 0 && c.mult <= 1000)){ const m = Math.min(1000, toNum(c.mult)); if (m > 0) c.mult = m; else delete c.mult; }
   if (typeof c.name !== 'string') c.name = c.name == null ? 'Item' : String(c.name);
   if (c.portion != null && typeof c.portion !== 'string') c.portion = String(c.portion);
   return c;
