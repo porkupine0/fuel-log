@@ -19,6 +19,7 @@ Started 2026-12-15 at the user's request. Runs every night at 12:47 AM Central (
 2026-12-15 baseline overall=6.6 accuracy=6 bugs=5 data=6 usability=7 ui=8 a11y=6 offline=8 privacy=8 claude=8 perf=9 tests=4 code=7 | serious=3 major=5 minor=9 | real-Claude accuracy not tested (no key)
 2026-12-15 night1 overall=7.2 accuracy=9 bugs=6 data=5 usability=8 ui=8 a11y=5 offline=8 privacy=8 claude=8 perf=9 tests=7 code=7 | serious=2 major=3 minor=8 | deployed (both serious pre-existing on live) | real-Claude mean kcal error ~1.2%
 2026-12-15 night2 (run early at the user's request) overall=7.7 accuracy=8.5 bugs=7 data=7 usability=8 ui=8 a11y=8.5 offline=8 privacy=5 claude=8.5 perf=9 tests=8 code=8 | serious=1 major=5 minor=12 | serious XSS pre-existing, fixed by coordinator (84f0d8c) before deploy | deployed
+2026-12-15 night3 (run early at the user's request) overall=8.1 accuracy=8.5 bugs=7 data=8 usability=8 ui=8 a11y=8.5 offline=8.5 privacy=8.5 claude=9 perf=9 tests=8.5 code=8 | serious=1 major=2 minor=12 | serious #1 (water units) pre-existing on main | deployed
 
 ## Roadmap for the next night
 Night 3 (2026-12-16 12:47 AM Central, or earlier if the user asks). Findings refer to docs/nightly/review-2026-12-15-night2.md. One chat at a time, in order; after each, rerun its checks and the full suite yourself before the next.
