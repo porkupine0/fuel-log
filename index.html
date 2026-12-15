@@ -456,26 +456,46 @@ let lastSave = Promise.resolve(true), toastT = null, lastFocus = null, readCtl =
 // ===================================================================
 // storage: everything lives in IndexedDB on this phone
 // ===================================================================
-let dbp = null;
+// readOnly: the log couldn't be read at startup, so nothing may be written (an empty or half-read log would overwrite the stored one)
+let dbp = null, readOnly = false, privateLikely = false;
 function idb(){
-  return dbp || (dbp = new Promise((res, rej) => {
-    const r = indexedDB.open('fuel-log', 1);
+  if (dbp) return dbp;
+  const p = dbp = new Promise((res, rej) => {
+    let r;
+    try { r = indexedDB.open('fuel-log', 1); } catch (e){ privateLikely = true; rej(e); return; }
     r.onupgradeneeded = () => { const d = r.result; for (const s of ['days', 'kv', 'queue']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
-    r.onsuccess = () => res(r.result); r.onerror = () => rej(r.error);
-  }));
+    // a connection the browser drops (WebKit: "Connection to Indexed Database server lost") is opened afresh next time
+    r.onsuccess = () => { r.result.onclose = () => { if (dbp === p) dbp = null; }; res(r.result); };
+    r.onerror = () => { if (r.error && /InvalidStateError|SecurityError/.test(r.error.name)) privateLikely = true; rej(r.error); };
+  });
+  p.catch(() => { if (dbp === p) dbp = null; });
+  return p;
 }
-async function idbPut(store, key, val){ const d = await idb(); return new Promise((res, rej) => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).put(val, key); t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); }); }
-async function idbDel(store, key){ const d = await idb(); return new Promise((res, rej) => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).delete(key); t.oncomplete = () => res(); t.onerror = () => rej(t.error); }); }
+function resetDB(){ const p = dbp; dbp = null; if (p) p.then(d => { try { d.close(); } catch (e){} }, () => {}); }
+const roError = () => Object.assign(new Error('Fuel Log is read-only: the log did not open'), { name: 'ReadOnly' });
+async function idbPut(store, key, val){
+  if (readOnly) throw roError();
+  const d = await idb();
+  return new Promise((res, rej) => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).put(val, key); t.oncomplete = () => res(); t.onerror = () => rej(t.error); t.onabort = () => rej(t.error); });
+}
+async function idbDel(store, key){
+  if (readOnly) throw roError();
+  const d = await idb();
+  return new Promise((res, rej) => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).delete(key); t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error); });
+}
 async function idbAll(store){
   const d = await idb();
-  return new Promise((res, rej) => { const out = [], r = d.transaction(store).objectStore(store).openCursor(); r.onsuccess = () => { const c = r.result; if (c){ out.push([c.key, c.value]); c.continue(); } else res(out); }; r.onerror = () => rej(r.error); });
+  return new Promise((res, rej) => {
+    const out = [], t = d.transaction(store); t.onabort = () => rej(t.error || new Error('read aborted'));
+    const r = t.objectStore(store).openCursor(); r.onsuccess = () => { const c = r.result; if (c){ out.push([c.key, c.value]); c.continue(); } else res(out); }; r.onerror = () => rej(r.error); });
 }
 // every failed save warns, but at most once every 10 seconds
 let failToastAt = -Infinity;
+const RO_MSG = "Your log didn't open, so nothing was saved. Close Fuel Log completely and reopen it.";
 const failSave = () => {
   S.storeOK = false;
   const n = Date.now(); if (n >= failToastAt && n - failToastAt < 10000) return;
-  failToastAt = n; toast("Couldn't save on this phone. Check that the browser isn't in private mode, and that the phone has free space.");
+  failToastAt = n; if (readOnly){ toast(RO_MSG); return; } toast("Couldn't save on this phone. Check that the browser isn't in private mode, and that the phone has free space.");
 };
 // returns a promise that says whether it was stored; lastSave holds the newest one (the Supper Board hook waits on it)
 function saveDay(date){
@@ -488,6 +508,16 @@ function saveDay(date){
 const saveKV = (k, v) => idbPut('kv', k, v).catch(failSave);
 const saveSettings = () => { S.meta.settingsSaved = true; saveKV('settings', S.settings); saveKV('meta', S.meta); };
 const saveMeta = () => saveKV('meta', S.meta);
+// A failed read must never be followed by a save, or the empty or half-read log would overwrite the stored one. So a failed load is
+// tried again on a fresh connection (WebKit can drop it), and if it still fails the app goes read-only: idbPut and idbDel refuse.
+async function loadLog(){
+  for (let i = 0; i < 3; i++){
+    try { await loadAll(); return true; }
+    catch (e){ resetDB(); S.days.clear(); if (i < 2) await new Promise(r => setTimeout(r, 250 * (i + 1))); }
+  }
+  readOnly = S.readOnly = true; S.storeOK = false;
+  return false;
+}
 async function loadAll(){
   const bad = [];
   for (const [k, v] of await idbAll('days')) if (v && Array.isArray(v.entries)){
@@ -528,14 +558,45 @@ async function repairDays(bad){
   const saved = await Promise.all([...touched].map(date => { S.days.get(date).entries.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0)); return saveDay(date); }));
   if (saved.every(Boolean)) for (const [k] of bad) await idbDel('days', k);
 }
+// Stored and restored settings are checked one by one: a value that is missing or can't be right gets its default, every good value
+// is kept, and keys this version doesn't know are carried along. So bad settings can't break the app, and they mend on the next open.
+const isObj = v => !!v && typeof v === 'object' && !Array.isArray(v);
+const isHHMM = v => typeof v === 'string' && /^([01]?\d|2[0-3]):[0-5]\d(:[0-5]\d)?$/.test(v);
+const SET_NUM = { kcal: [100, 20000], protein: [0, 2000], carbs: [0, 3000], fat: [0, 2000], waterMl: [1, 20000], caffeineMax: [0, 5000], cutoffHours: [0, 24],
+  fiber: [0, 1000], sugar: [0, 2000], sodium: [0, 50000], weekStart: [0, 6, 1], trainV: [0, 1000] };
 function mergeSettings(s){
-  const d = clone(DEFAULT_SETTINGS), o = Object.assign(d, s || {});
-  o.train = Object.assign(clone(DEFAULT_SETTINGS.train), (s && s.train) || {});
-  o.helper = Object.assign(clone(DEFAULT_SETTINGS.helper), (s && s.helper) || {});
-  o.remind = Object.assign(clone(DEFAULT_SETTINGS.remind), (s && s.remind) || {});
-  o.remind.meals = Object.assign(clone(DEFAULT_SETTINGS.remind.meals), (s && s.remind && s.remind.meals) || {});
+  const D = DEFAULT_SETTINGS, src = isObj(s) ? s : {};
+  const num = (v, [lo, hi, int], d) => typeof v === 'number' && Number.isFinite(v) && v >= lo && v <= hi && (!int || Number.isInteger(v)) ? v : d;
+  const pick = (v, ok, d) => ok(v) ? v : d, bool = v => typeof v === 'boolean', oneOf = (...a) => v => a.includes(v);
+  const sub = (v, d) => { const o = clone(d); if (isObj(v)) for (const k of Object.keys(v)) if (!(k in d)) o[k] = v[k]; return o; }; // unknown keys kept
+  const o = sub(src, D);
+  for (const k of Object.keys(D)){
+    if (SET_NUM[k]) o[k] = num(src[k], SET_NUM[k], D[k]);
+    else if (bool(D[k])) o[k] = pick(src[k], bool, D[k]);
+  }
+  o.unit = pick(src.unit, oneOf('oz', 'ml'), D.unit);
+  o.bedtime = pick(src.bedtime, isHHMM, D.bedtime);
+  const tr = isObj(src.train) ? src.train : {};
+  o.train = sub(tr, D.train);
+  o.train.on = pick(tr.on, bool, D.train.on);
+  o.train.days = Array.isArray(tr.days) ? [...new Set(tr.days.filter(x => Number.isInteger(x) && x >= 0 && x <= 6))].sort((a, b) => a - b) : [];
+  o.train.kcal = num(tr.kcal, [0, 5000], D.train.kcal); o.train.carbs = num(tr.carbs, [0, 1000], D.train.carbs);
+  // helper boxes keep what was typed as a number or a numeric string ('' when empty)
+  const h = isObj(src.helper) ? src.helper : {}, hd = D.helper;
+  const hnum = v => (typeof v === 'number' && Number.isFinite(v)) || (typeof v === 'string' && v.length < 16 && (v === '' || Number.isFinite(+v)));
+  o.helper = sub(h, hd);
+  for (const k of ['age', 'ft', 'inch', 'cm', 'weight']) o.helper[k] = pick(h[k], hnum, hd[k]);
+  o.helper.sex = pick(h.sex, oneOf('male', 'female'), hd.sex); o.helper.hUnit = pick(h.hUnit, oneOf('ft', 'cm'), hd.hUnit); o.helper.wUnit = pick(h.wUnit, oneOf('lb', 'kg'), hd.wUnit);
+  o.helper.activity = pick(h.activity, v => ACT.some(a => a[0] === v), hd.activity); o.helper.goal = pick(h.goal, oneOf('cut', 'maintain', 'build'), hd.goal);
+  const r = isObj(src.remind) ? src.remind : {}, rd = D.remind, rm = isObj(r.meals) ? r.meals : {};
+  o.remind = sub(r, rd); o.remind.meals = sub(rm, rd.meals);
+  for (const k of Object.keys(rd.meals)) o.remind.meals[k] = pick(rm[k], isHHMM, rd.meals[k]);
+  o.remind.mealOn = pick(r.mealOn, bool, rd.mealOn); o.remind.waterOn = pick(r.waterOn, bool, rd.waterOn);
+  o.remind.waterFrom = pick(r.waterFrom, isHHMM, rd.waterFrom); o.remind.waterTo = pick(r.waterTo, isHHMM, rd.waterTo);
+  const every = typeof r.waterEvery === 'string' && r.waterEvery.trim() ? Number(r.waterEvery) : r.waterEvery; // the box saves what was typed
+  o.remind.waterEvery = num(every, [1, 24], rd.waterEvery);
   // the workout checkbox used to be off unless you set up training days; now it shows, with no days checked for you
-  if (!(s && s.trainV >= 2)){ if (!(s && s.train && s.train.on)){ o.train.on = true; o.train.days = []; } o.trainV = 2; }
+  if (!(typeof src.trainV === 'number' && src.trainV >= 2)){ if (!tr.on){ o.train.on = true; o.train.days = []; } o.trainV = 2; }
   return o;
 }
 const dayOf = date => { let d = S.days.get(date); if (!d){ d = { date, entries: [] }; S.days.set(date, d); } return d; };
@@ -816,6 +877,7 @@ async function queueRead({ kind, mode, blob, text, caption, date, t, meal }){
   processQueue();
 }
 async function processQueue(){
+  if (S.readOnly) return;
   if (qBusy){ qAgain = true; return; }
   qBusy = true; qAgain = false;
   try {
@@ -876,6 +938,7 @@ async function retryQueued(entryId){
 // adding entries
 // ===================================================================
 function addEntry(date, e, quiet){
+  if (S.readOnly){ toast(RO_MSG); render(); return e; } // never show an entry that can't be saved
   const d = dayOf(date);
   d.entries.push(e); d.entries.sort((a, b) => a.t - b.t);
   saveDay(date);
@@ -965,8 +1028,23 @@ function render(){
   $('#netpill').hidden = navigator.onLine !== false;
   const v = $('#view'), a = document.activeElement;
   if (a && v.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')){ S.viewStale = true; return; }
-  v.innerHTML = S.tab === 'stats' ? statsView() : S.tab === 'history' ? historyView() : S.tab === 'settings' ? settingsView() : todayView();
+  // a view that throws (bad data, a bug) shows a plain screen that can still save a backup, instead of leaving the page stuck
+  try { v.innerHTML = S.readOnly ? readOnlyView() : S.tab === 'stats' ? statsView() : S.tab === 'history' ? historyView() : S.tab === 'settings' ? settingsView() : todayView(); }
+  catch (e){ console.error('Fuel Log: this screen failed to show', e); v.innerHTML = fallbackView(e); }
   S.viewStale = false;
+}
+function readOnlyView(){
+  const why = privateLikely ? "This browser won't let Fuel Log open its storage. Turn off private browsing, then reopen Fuel Log." : 'Close Fuel Log completely and reopen it.';
+  return `<div class="banner warn" id="readOnly" role="alert"><b>Couldn't open your log</b><span>${why}</span>
+    <span>Nothing is saved until it opens, so the entries stored on this phone stay as they are.</span>
+    <div class="row"><button type="button" class="btn sm" data-act="reload" id="roReload">Reload</button></div></div>`;
+}
+function fallbackView(e){
+  const msg = String((e && (e.message || e.name)) || e || 'Unknown error').slice(0, 160);
+  return `<div class="banner warn" id="fallback" role="alert"><b>This screen couldn't be shown</b>
+    <span>Your log is still on this phone. Save a backup now, then try another tab or reload.</span><span class="note">Error: ${esc(msg)}</span>
+    <div class="row"><button type="button" class="btn sm" data-act="backup" id="fbBackup">Save a backup</button>
+    <button type="button" class="btn sm" data-act="reload" id="fbReload">Reload</button></div></div>`;
 }
 function setTab(tab){ S.tab = tab; S.confirmDrop = null; render(); window.scrollTo(0, 0); }
 
@@ -2235,7 +2313,7 @@ function ibAuth(u){
 }
 // on open, back in the foreground, back online: quietly, and only for someone who signed in on this phone
 function ibWake(){
-  if (!S.inboxOn) return;
+  if (!S.inboxOn || S.readOnly) return;
   if (navigator.onLine === false){ if (!fb){ IB.state = 'offline'; } return; }
   if (!fb){ ibLoad().catch(() => {}); return; } // signing back in reads the inbox
   if (IB.user) ibRead();
@@ -2391,6 +2469,8 @@ document.addEventListener('click', ev => {
   const b = ev.target.closest('[data-act]');
   if (!b){ if (ev.target === sheetEl && S.sheet && S.sheet.kind !== 'reading') closeSheet(); return; }
   const act = b.dataset.act, R = S.sheet, i = b.dataset.i != null ? +b.dataset.i : -1, st = S.settings;
+  if (act === 'reload'){ location.reload(); return; }
+  if (S.readOnly){ toast(RO_MSG); return; }
   switch (act){
     // today
     case 'prevDay': S.date = shiftKey(S.date, -1); render(); break;
@@ -2712,12 +2792,11 @@ window.addEventListener('offline', () => render());
 // ===================================================================
 (async () => {
   readCalOffer();
-  try { await loadAll(); } catch (e){ S.storeOK = false; }
+  const loaded = await loadLog(); // if it fails, render shows the read-only screen (no toast: the screen says what to do)
   render();
-  if (!S.storeOK) toast("This browser won't let Fuel Log save. Turn off private browsing, then reopen it.");
-  try { if (!S.meta.persistAsked && navigator.storage && navigator.storage.persist){ S.meta.persistAsked = true; saveMeta(); navigator.storage.persist(); } } catch (e){}
+  try { if (loaded && !S.meta.persistAsked && navigator.storage && navigator.storage.persist){ S.meta.persistAsked = true; saveMeta(); navigator.storage.persist(); } } catch (e){}
   if ('serviceWorker' in navigator && window.isSecureContext && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').catch(() => {});
-  setTimeout(processQueue, 800);
+  if (loaded) setTimeout(processQueue, 800);
   setInterval(() => { if (rollDay()) render(); }, 60000);
   if (S.storeOK) ibWake();
 })();
