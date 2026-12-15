@@ -526,29 +526,72 @@ const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim
 const num = v => { const n = Number(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return isFinite(n) && n > 0 ? n : 0; };
 // Reads a number the person typed: "2", "0.5", "1,5", "1/2", "1 1/2", "½", "1½", "2,500", with an optional unit after ("16 oz", "20g").
 // Returns NaN when it isn't clearly one number (so the caller can show an error instead of logging a wrong amount).
+const OZ = 29.5735;
 const UFRAC = { '½': 1 / 2, '⅓': 1 / 3, '⅔': 2 / 3, '¼': 1 / 4, '¾': 3 / 4, '⅕': 1 / 5, '⅖': 2 / 5, '⅗': 3 / 5, '⅘': 4 / 5,
   '⅙': 1 / 6, '⅚': 5 / 6, '⅐': 1 / 7, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8, '⅑': 1 / 9, '⅒': 1 / 10 };
 const UNIT_RE = /([\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒.]) ?(?:fl\.? ?oz|mg|kcal|cals?|g|oz|ml|l|x|×|cups?|tbsp|tsp|servings?|pieces?|slices?|scoops?)\.?$/i;
-function parseAmount(text){
-  let s = String(text == null ? '' : text).replace(/[⁄∕]/g, '/').replace(/[\s ]+/g, ' ').replace(/(\d) ?\/ ?(\d)/g, '$1/$2').trim();
-  let m, n = NaN, mult = 1;
-  // only known units are dropped ("2 cups", "20g", "16 fl oz"); a trailing k means thousands ("1.5k" = 1,500); any other word makes it unreadable
-  if (/[\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒] ?[kK]$/.test(s)){ s = s.replace(/ ?[kK]$/, ''); mult = 1000; }
-  else s = s.replace(UNIT_RE, '$1').trim();
+const amtText = text => String(text == null ? '' : text).replace(/[⁄∕]/g, '/').replace(/[\s ]+/g, ' ').replace(/(\d) ?\/ ?(\d)/g, '$1/$2').trim();
+// the number part alone: "2", "1,5", "2,500", "1/2", "1 1/2", "½", "1½"
+function amtNum(s){
+  let m, n = NaN;
   if ((m = s.match(/^(\d+)? ?([½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒])$/))) n = (m[1] ? +m[1] : 0) + UFRAC[m[2]];
   else if ((m = s.match(/^(?:(\d+) )?(\d+)\/(\d+)$/))) n = +m[3] > 0 ? (m[1] ? +m[1] : 0) + +m[2] / +m[3] : NaN;
   else if (/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s)) n = +s.replace(/,/g, '');
   else if (/^(\d+[.,]?\d*|[.,]\d+)$/.test(s)) n = +s.replace(',', '.');
-  n *= mult;
   return isFinite(n) && n >= 0 ? n : NaN;
 }
-// Reads settings fields as amounts (empty = 0). If one can't be read, says so and returns null so nothing is saved.
-function fieldAmounts(...ids){
+// The plain number, ignoring any known unit after it. Only for boxes that can't be misread that way; boxes with a unit use amountIn.
+function parseAmount(text){
+  let s = amtText(text), mult = 1;
+  // only known units are dropped ("2 cups", "20g", "16 fl oz"); a trailing k means thousands ("1.5k" = 1,500); any other word makes it unreadable
+  if (/[\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒] ?[kK]$/.test(s)){ s = s.replace(/ ?[kK]$/, ''); mult = 1000; }
+  else s = s.replace(UNIT_RE, '$1').trim();
+  return amtNum(s) * mult;
+}
+// Unit words people type after a number, by family. "oz" alone counts as fluid ounces in a drink box.
+const UNIT_WORDS = [['floz', /^(fl\.? ?oz|fluid ounces?)$/], ['oz', /^(oz|ounces?)$/], ['ml', /^(ml|millilit(er|re)s?)$/], ['l', /^(l|lit(er|re)s?)$/],
+  ['cup', /^(cups?|c)$/], ['tbsp', /^(tbsp|tablespoons?)$/], ['tsp', /^(tsp|teaspoons?)$/], ['g', /^(g|grams?)$/], ['kg', /^(kg|kilos?|kilograms?)$/],
+  ['lb', /^(lbs?|pounds?)$/], ['mg', /^(mg|milligrams?)$/], ['kcal', /^(kcal|cals?|calories)$/], ['k', /^k$/], ['h', /^(h|hrs?|hours?)$/],
+  ['count', /^(x|×|servings?|pieces?|slices?|scoops?)$/], ['cm', /^cm$/], ['ft', /^(ft|feet|foot)$/], ['in', /^(in|inch|inches)$/], ['yr', /^(yrs?|years?)$/]];
+// Reads a number and the unit typed after it: "2 cups" → { n: 2, unit: 'cup' }, "2" → { n: 2, unit: null }, "1.5k" → { n: 1500, unit: 'k' }.
+// An unknown word gives n NaN (unit is then the word itself).
+function parseAmountU(text){
+  const s = amtText(text), m = s.match(/^(.*[\d½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒]) ?([a-zµ×][a-zµ×. ]*)$/i);
+  if (!m) return { n: amtNum(s), unit: null };
+  const w = m[2].trim().toLowerCase().replace(/\.$/, ''), f = UNIT_WORDS.find(([, re]) => re.test(w));
+  if (!f) return { n: NaN, unit: w };
+  return { n: amtNum(m[1].trim()) * (f[0] === 'k' ? 1000 : 1), unit: f[0] };
+}
+// ml in one of each volume unit people type
+const VOL_ML = { ml: 1, l: 1000, oz: OZ, floz: OZ, cup: 236.588, tbsp: 14.787, tsp: 4.929 };
+const WEIGHT_U = ['g', 'kg', 'lb', 'mg'];
+// Reads a typed amount for one kind of box and returns { n } or { n: NaN, err } with a message to show.
+// kcal: calories ("250", "250 cal", "1.5k"); g, mg: that unit only; count: servings ("2", "2 servings", "2x"); h: hours;
+// vol: a drink amount in ml, from ml, L, oz, fl oz, cups, tbsp or tsp, and a bare number in `bare` ('oz' or 'ml').
+// num: a plain number. The helper's yr, cm, ft, in and weight boxes take their own unit (weight: kg or lb, converted to `bare`).
+function amountIn(text, kind, bare){
+  const { n, unit } = parseAmountU(text), bad = err => ({ n: NaN, err });
+  if (isNaN(n)) return bad(kind === 'count' ? 'Type a number of servings, like 1 or 1/2.' :
+    `Couldn't read "${String(text == null ? '' : text).trim().slice(0, 20)}" as a number. Try 12 or 1/2.`);
+  if (unit === null || unit === 'count' && kind === 'count') return { n: kind === 'vol' ? n * (VOL_ML[bare] || 1) : n };
+  if (kind === 'vol'){
+    if (VOL_ML[unit]) return { n: n * VOL_ML[unit] };
+    return bad((WEIGHT_U.includes(unit) ? "That's a weight. " : unit === 'k' ? 'k is only for calories. ' : '') +
+      'Type how much you drank, like 500 ml, 16 oz, 1 L or 2 cups.');
+  }
+  if (kind === 'weight' && (unit === 'kg' || unit === 'lb')) return { n: unit === bare ? n : unit === 'kg' ? n / 0.453592 : n * 0.453592 };
+  if (unit === kind || kind === 'kcal' && unit === 'k') return { n };
+  const kNote = unit === 'k' ? ' (k is only for calories)' : '';
+  return bad(kind === 'count' ? 'Type a number of servings, like 1 or 1/2.' : kind === 'kcal' ? 'Type calories, like 250 or 1.5k.' : kind === 'g' ?
+    `Type grams, like 12 or 1/2${kNote}.` : kind === 'mg' ? `Type milligrams, like 140${kNote}.` : kind === 'h' ? 'Type hours, like 6.' : `Type a plain number, like 12${kNote}.`);
+}
+// Reads settings fields as amounts (empty = 0), each as [id, kind]. If one can't be read, says so and returns null so nothing is saved.
+function fieldAmounts(...fields){
   const out = [];
-  for (const id of ids){
-    const raw = String((document.querySelector(id) || {}).value || '').trim(), v = raw ? parseAmount(raw) : 0;
-    if (isNaN(v)){ toast(`Couldn't read "${raw.slice(0, 20)}" as a number.`); return null; }
-    out.push(v);
+  for (const [id, kind] of fields){
+    const raw = String((document.querySelector(id) || {}).value || '').trim(), r = raw ? amountIn(raw, kind) : { n: 0 };
+    if (isNaN(r.n)){ toast(r.err); return null; }
+    out.push(r.n);
   }
   return out;
 }
@@ -558,7 +601,6 @@ const here = () => (location.host + location.pathname).replace(/index\.html$/, '
 
 const MODEL = 'claude-opus-5-5';
 const SDK_URL = './vendor/anthropic-sdk-0.131.0.js';
-const OZ = 29.5735;
 const COST = 'about 2–3¢ a photo, about 1¢ a description'; // the one cost line, shown everywhere (measured)
 const MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snack', 'Snacks']];
 const MEAL_NAME = Object.fromEntries(MEALS);
@@ -567,6 +609,9 @@ const same = (a, b) => Math.abs((a || 1) - (b || 1)) < 0.01;
 const multLabel = m => same(m, 0.25) ? '¼' : same(m, 1 / 3) ? '⅓' : same(m, 0.5) ? '½' : same(m, 1.5) ? '1½' : same(m, 2) ? '2×' : same(m, 1) ? '1×' : `${fmt1(m)}×`;
 const mealFor = d => { const h = d.getHours(); return h >= 4 && h < 11 ? 'breakfast' : h >= 11 && h < 16 ? 'lunch' : h >= 16 && h < 22 ? 'dinner' : 'snack'; };
 const NUTR = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'caffeine'];
+const NUTR_KIND = { kcal: 'kcal', protein: 'g', carbs: 'g', fat: 'g', fiber: 'g', sugar: 'g', sodium: 'mg', caffeine: 'mg' };
+// a nutrient or volume box (the manual numbers, the item editor): its own unit, k only for calories, volume converted to ml
+const nutrIn = (k, text) => k === 'ml' ? amountIn(text, 'vol', 'ml') : amountIn(text, NUTR_KIND[k] || 'num');
 // how much of a drink counts toward water: roughly the water in it. Alcohol doesn't count.
 const DTYPES = [
   ['water', 'Water', 1], ['sparkling', 'Sparkling water', 1], ['coffee', 'Coffee', 1], ['tea', 'Tea', 1], ['diet_soda', 'Diet soda', 1],
@@ -580,7 +625,7 @@ const DRINKS = [
   { name: 'Latte', portion: '12 oz, whole milk', dtype: 'coffee', ml: 355, caffeine: 75, kcal: 190, protein: 10, carbs: 15, fat: 10, sugar: 15, sodium: 140 },
   { name: 'Tea', portion: '12 oz', dtype: 'tea', ml: 355, caffeine: 60, kcal: 2 },
   { name: 'Protein shake', portion: '11 oz', dtype: 'shake', ml: 325, kcal: 160, protein: 30, carbs: 4, fat: 3, sugar: 1, sodium: 230 },
-  { name: 'Cola', portion: '12 oz can', dtype: 'soda', ml: 355, caffeine: 34, kcal: 150, carbs: 39, sugar: 39, sodium: 45 },
+  { name: 'Cola', portion: '12 oz can', dtype: 'soda', ml: 355, caffeine: 34, kcal: 140, carbs: 39, sugar: 39, sodium: 45 },
   { name: 'Diet cola', portion: '12 oz can', dtype: 'diet_soda', ml: 355, caffeine: 46, kcal: 0, sodium: 40 },
   { name: 'Energy drink', portion: '16 oz can', dtype: 'energy', ml: 473, caffeine: 160, kcal: 210, carbs: 54, sugar: 54, sodium: 370 },
   { name: 'Sugar-free energy drink', portion: '16 oz can', dtype: 'energy', ml: 473, caffeine: 160, kcal: 10, carbs: 3, sodium: 370 },
@@ -810,7 +855,7 @@ function mergeSettings(s){
   for (const k of Object.keys(rd.meals)) o.remind.meals[k] = pick(rm[k], isHHMM, rd.meals[k]);
   o.remind.mealOn = pick(r.mealOn, bool, rd.mealOn); o.remind.waterOn = pick(r.waterOn, bool, rd.waterOn);
   o.remind.waterFrom = pick(r.waterFrom, isHHMM, rd.waterFrom); o.remind.waterTo = pick(r.waterTo, isHHMM, rd.waterTo);
-  const every = typeof r.waterEvery === 'string' && r.waterEvery.trim() ? Number(r.waterEvery) : r.waterEvery; // the box saves what was typed
+  const every = typeof r.waterEvery === 'string' && r.waterEvery.trim() ? amountIn(r.waterEvery, 'h').n : r.waterEvery; // the box saves what was typed
   o.remind.waterEvery = num(every, [1, 24], rd.waterEvery);
   // the workout checkbox used to be off unless you set up training days; now it shows, with no days checked for you
   if (!(typeof src.trainV === 'number' && src.trainV >= 2)){ if (!tr.on){ o.train.on = true; o.train.days = []; } o.trainV = 2; }
@@ -2048,7 +2093,8 @@ const ACT_OUT = [['sedentary', 'Mostly sitting', 1.2], ['light', 'Light: on my f
   ['very', 'Very active: a physical job', 1.5], ['athlete', 'Heavy labor all day', 1.6]];
 const actTable = () => (S.settings.train && S.settings.train.on ? ACT_OUT : ACT);
 // a helper box (age, height, weight) keeps what was typed as a plain number, or '' when it can't be read
-const helperText = v => { const n = parseAmount(v); return isNaN(n) ? '' : String(Math.round(n * 100) / 100); };
+const HELP_KIND = { age: 'yr', cm: 'cm', ft: 'ft', inch: 'in', weight: 'weight' };
+const helperText = (v, k) => { const n = amountIn(v, HELP_KIND[k] || 'num', S.settings.helper.wUnit).n; return isNaN(n) ? '' : String(Math.round(n * 100) / 100); };
 function helperCalc(h){
   const kg = h.wUnit === 'lb' ? (+h.weight || 0) * 0.453592 : +h.weight || 0;
   const cm = h.hUnit === 'ft' ? ((+h.ft || 0) * 12 + (+h.inch || 0)) * 2.54 : +h.cm || 0;
@@ -2320,12 +2366,12 @@ function openExistingEdit(id){
     });
 }
 // the item editor's number fields: unreadable text keeps the old number and shows an error (checked when you leave the field and on save, not on every keystroke)
-function numBad(t){ const raw = t.value.trim(); return !!raw && isNaN(parseAmount(raw)); }
+function numBad(t){ const raw = t.value.trim(); return !!raw && isNaN(nutrIn(t.dataset.f, raw).n); }
 function fieldErr(t, on){
   t.classList.toggle('bad', on); t.setAttribute('aria-invalid', on ? 'true' : 'false');
   let e = t.parentNode.querySelector('.ferr');
   if (on && !e){ e = document.createElement('span'); e.className = 'ferr'; e.setAttribute('role', 'alert'); t.parentNode.appendChild(e); }
-  if (e){ if (on) e.textContent = "Not a number. Try 12 or 1/2."; else e.remove(); }
+  if (e){ if (on) e.textContent = nutrIn(t.dataset.f, t.value.trim()).err || 'Not a number. Try 12 or 1/2.'; else e.remove(); }
 }
 function saveEdit(){
   const R = S.sheet, d = R.draft;
@@ -2450,7 +2496,8 @@ function drinksSheet(){
 function waterSheet(R){
   return `${head('Add water')}
     <label class="fld" for="wo-amt"><span>How much?</span><span class="in"><input id="wo-amt" data-bind="amt" inputmode="decimal" ` +
-      `autocomplete="off" value="${esc(R.amt)}" data-autofocus><span class="u">${esc(S.settings.unit)}</span></span></label>
+      `autocomplete="off" value="${esc(R.amt)}" data-autofocus aria-describedby="wo-note"><span class="u">${esc(S.settings.unit)}</span></span></label>
+    <p class="note" id="wo-note">A plain number is ${esc(S.settings.unit)}. You can also type 500 ml, 1 L, 16 oz or 2 cups.</p>
     ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
     <button type="button" class="primary" data-act="addWaterOther" id="wo-add">Add water</button>`;
 }
@@ -2922,7 +2969,7 @@ function csvDays(){
   return rows.map(r => r.map(csvCell).join(',')).join('\r\n');
 }
 function waterTimes(r){
-  const [fh, fm] = String(r.waterFrom).split(':').map(Number), [th, tm] = String(r.waterTo).split(':').map(Number), every = Math.max(1, Math.min(6, Math.round(+r.waterEvery || 2)));
+  const [fh, fm] = String(r.waterFrom).split(':').map(Number), [th, tm] = String(r.waterTo).split(':').map(Number), every = Math.max(1, Math.min(6, Math.round(amountIn(r.waterEvery, 'h').n || 2)));
   const out = [], from = fh * 60 + (fm || 0), to = th * 60 + (tm || 0);
   if (!(to > from)) return out;
   for (let m = from; m <= to && out.length < 12; m += every * 60) out.push(`${pad(Math.floor(m / 60))}:${pad(m % 60)}`);
@@ -3136,27 +3183,30 @@ function sbBack(sb, msg){
   sbReview();
   if (msg && S.sheet){ S.sheet.error = msg; renderSheet(); }
 }
+const sbServ = R => amountIn(R.servings, 'count');
+// what the totals box says when the servings can't be used
+const sbServMsg = R => `<span>${esc(String(R.servings || '').trim() && sbServ(R).err || 'Servings: a number above 0, up to 20.')}</span>`;
 function sbTotals(R){
-  const n = parseAmount(R.servings), p = R.p;
+  const n = sbServ(R).n, p = R.p;
   if (!p.perServing || !(n > 0 && n <= 20)) return '';
   const it = sbItem(p, n, R.addOn, R.name);
   return `<b class="num">${fmt(it.kcal)} cal</b><span class="num">Protein ${fmt1(it.protein)} g · Carbs ${fmt1(it.carbs)} g · Fat ${fmt1(it.fat)} g</span>`;
 }
 function sbRefresh(){
   const R = S.sheet; if (!R || R.kind !== 'sb') return;
-  const t = $('#sb-tot'); if (t) t.innerHTML = sbTotals(R) || '<span>Servings: a number above 0, up to 20.</span>';
-  const a = $('#sb-add'); if (a) a.disabled = !!R.p.perServing && !(parseAmount(R.servings) > 0 && parseAmount(R.servings) <= 20);
+  const t = $('#sb-tot'), n = sbServ(R).n; if (t) t.innerHTML = sbTotals(R) || sbServMsg(R);
+  const a = $('#sb-add'); if (a) a.disabled = !!R.p.perServing && !(n > 0 && n <= 20);
 }
 function sbSheet(R){
   const p = R.p, ps = p.perServing, more = S.sbQ.length - 1, sub = p.recipeServings ? ` · the recipe makes ${sbFrac(p.recipeServings)}` : '';
-  const n = parseAmount(R.servings), day = sbDate(p);
+  const n = sbServ(R).n, day = sbDate(p);
   return `${head('From Supper Board' + (more > 0 ? ` (${more} more waiting)` : ''))}
     <label class="fld" for="sb-name"><span>Name</span><input id="sb-name" data-bind="name" value="${esc(R.name)}" maxlength="80"></label>
     <label class="fld" for="sb-serv"><span>Servings you ate${esc(sub)}</span><input id="sb-serv" data-bind="servings" inputmode="decimal" autocomplete="off" value="${esc(R.servings)}"></label>
     ${day !== todayKey() ? `<p class="note">This one goes on <b>${esc(dayWord(day))}</b>.</p>` : ''}
     <div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
       `<button type="button" class="chip" data-act="sbMeal" data-v="${k}" aria-pressed="${R.meal === k}" id="sbm-${k}">${l}</button>`).join('')}</div>
-    ${ps ? `<div class="tot" id="sb-tot" aria-live="polite">${sbTotals(R) || '<span>Servings: a number above 0, up to 20.</span>'}</div>
+    ${ps ? `<div class="tot" id="sb-tot" aria-live="polite">${sbTotals(R) || sbServMsg(R)}</div>
       <p class="note num">Per serving: ${fmt(ps.kcal)} cal · P ${fmt1(ps.protein)} · C ${fmt1(ps.carbs)} · F ${fmt1(ps.fat)}</p>
       ${p.addOnProtein ? `<label class="check" for="sb-addon"><input type="checkbox" id="sb-addon" data-bind="addOn"${R.addOn ? ' checked' :
         ''}> Add the protein add-on (about +${fmt1(p.addOnProtein)} g protein and ${fmt(p.addOnProtein * 4)} cal each)</label>` : ''}`
@@ -3172,8 +3222,9 @@ function sbSheet(R){
       `danger" data-act="sbDiscard" id="sb-discard">Discard</button></div>`;
 }
 function sbReadServings(R){
-  const n = parseAmount(R.servings);
-  if (!(n > 0 && n <= 20)){ R.error = 'Servings must be a number above 0, at most 20 (like 1.5 or 1/2).'; renderSheet(); return 0; }
+  const r = sbServ(R), n = r.n;
+  if (!(n > 0 && n <= 20)){ R.error = isNaN(n) && String(R.servings || '').trim() ? r.err : 'Servings must be a number above 0, at most 20 (like 1.5 or 1/2).';
+    renderSheet(); return 0; }
   return n;
 }
 function sbAdd(){
@@ -3195,7 +3246,7 @@ function sbEstimate(){
   readNow({ text, caption: '', mode: 'meal', date: sbDate(p), meal: R.meal, sb: { p: { ...p, name: (R.name || '').trim().slice(0, 80) || p.name }, source: R.source, item: R.item, servings: n } });
 }
 function sbManual(){
-  const R = S.sheet, p = R.p, ps = parseAmount(R.servings), n = ps > 0 && ps <= 20 ? ps : p.servingsEaten;
+  const R = S.sheet, p = R.p, ps = sbServ(R).n, n = ps > 0 && ps <= 20 ? ps : p.servingsEaten;
   S.sbQ.shift();
   openSheet({
     kind: 'describe',
@@ -3469,9 +3520,9 @@ document.addEventListener('click', ev => {
     case 'water': addWater(+b.dataset.ml); break;
     case 'waterOther': openSheet({ kind: 'waterOther', amt: '', error: '' }); break;
     case 'addWaterOther': {
-      const v = parseAmount(R.amt);
-      if (!(v > 0)){ R.error = 'Enter an amount above 0, like 12 or 1/2.'; renderSheet(); break; }
-      const ml = st.unit === 'ml' ? v : v * OZ;
+      const raw = String(R.amt || '').trim(), r = amountIn(raw, 'vol', st.unit), ml = r.n;
+      if (raw && isNaN(ml)){ R.error = r.err; renderSheet(); break; }
+      if (!(ml > 0)){ R.error = 'Enter an amount above 0, like 12 or 1/2.'; renderSheet(); break; }
       if (ml > 5000){ R.error = "That's more than 5 liters. Check the amount."; renderSheet(); break; }
       closeSheet(); addWater(Math.round(ml)); break;
     }
@@ -3515,10 +3566,10 @@ document.addEventListener('click', ev => {
       readNow({ text, caption: '', mode: 'meal' }); break;
     }
     case 'addManual': {
-      const m = R.manual, n = k => String(m[k] || '').trim() ? parseAmount(m[k]) : 0;
+      const m = R.manual, n = k => String(m[k] || '').trim() ? nutrIn(k, m[k]).n : 0;
       if (!String(m.name || '').trim()){ R.error = 'Give it a name.'; renderSheet(); break; }
       const badK = NUTR.find(k => isNaN(n(k)));
-      if (badK){ R.error = `Couldn't read "${String(m[badK]).trim().slice(0, 20)}" as a number. Use something like 12, 1.5 or 1/2.`; renderSheet(); break; }
+      if (badK){ R.error = nutrIn(badK, m[badK]).err; renderSheet(); break; }
       if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ R.error = 'Enter at least the calories.'; renderSheet(); break; }
       const it = { name: m.name.trim().slice(0, 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : '', kind: 'food', ml: 0 };
       for (const k of NUTR) it[k] = n(k);
@@ -3686,8 +3737,9 @@ document.addEventListener('click', ev => {
     case 'servings': R.servings = +b.dataset.v; R.custom = ''; renderSheet(); break;
     case 'labelMeal': R.meal = b.dataset.v; renderSheet(); break;
     case 'saveLabel': {
-      const custom = String(R.custom || '').trim(), typed = custom ? parseAmount(custom) : 0;
-      if (custom && !(typed > 0)){ R.error = 'Servings should be a number above 0, like 1.5 or 1/2.'; renderSheet(); break; }
+      const custom = String(R.custom || '').trim(), r = custom ? amountIn(custom, 'count') : { n: 0 }, typed = r.n;
+      if (custom && !(typed > 0)){ R.error = r.err || 'Servings should be a number above 0, like 1.5 or 1/2.'; renderSheet(); break; }
+      if (typed > 20 && R.bigOk !== typed){ R.bigOk = typed; R.error = `That's a lot — ${fmt1(typed)} servings? Tap Add again to log them.`; renderSheet(); break; }
       const servings = typed || R.servings || 1, it = { ...R.item, name: (R.name || R.item.name).trim().slice(0, 80) || 'Packaged food', mult: servings };
       const e = makeEntry(R.date, typeOf([it]), [it], {
         title: it.name.slice(0, 40),
@@ -3728,14 +3780,15 @@ document.addEventListener('click', ev => {
       render();
       break;
     case 'saveTargets': {
-      const raw = id => String(($(id) || {}).value || '').trim(), v = id => raw(id) ? parseAmount(raw(id)) : 0;
+      const raw = id => String(($(id) || {}).value || '').trim(), kind = { '#t-kcal': 'kcal', '#t-water': 'vol' }, rd = id => amountIn(raw(id), kind[id] || 'g', st.unit);
+      const v = id => raw(id) ? rd(id).n : 0;
       const kcal = v('#t-kcal'), protein = v('#t-protein'), carbs = v('#t-carbs'), fat = v('#t-fat'), water = v('#t-water');
       const bad = ['#t-kcal', '#t-protein', '#t-carbs', '#t-fat', '#t-water'].find(id => isNaN(v(id)));
-      const err = bad ? `Couldn't read "${raw(bad).slice(0, 20)}" as a number.` : !(kcal >= 800 && kcal <= 8000) ?
+      const err = bad ? rd(bad).err : !(kcal >= 800 && kcal <= 8000) ?
         'Calories should be between 800 and 8,000.' : !(water > 0) ? 'Enter a water goal above 0.' : protein > 500 ?
         'Protein should be under 500 g.' : carbs > 1000 ? 'Carbs should be under 1,000 g.' : fat > 400 ? 'Fat should be under 400 g.' : '';
       if (err){ const el = $('#tErr'); el.textContent = err; el.hidden = false; break; }
-      Object.assign(st, { kcal: Math.round(kcal), protein: Math.round(protein), carbs: Math.round(carbs), fat: Math.round(fat), waterMl: Math.round(st.unit === 'ml' ? water : water * OZ) });
+      Object.assign(st, { kcal: Math.round(kcal), protein: Math.round(protein), carbs: Math.round(carbs), fat: Math.round(fat), waterMl: Math.round(water) });
       saveSettings(); render(); toast('Targets saved'); break;
     }
     case 'unit': {
@@ -3774,7 +3827,7 @@ document.addEventListener('click', ev => {
     case 'trainOn': st.train.on = !st.train.on; saveSettings(); render(); break;
     case 'trainDay': { const d = +b.dataset.v; st.train.days = st.train.days.includes(d) ? st.train.days.filter(x => x !== d) : [...st.train.days, d].sort(); saveSettings(); render(); break; }
     case 'saveTrain': {
-      const a = fieldAmounts('#tr-kcal', '#tr-carbs');
+      const a = fieldAmounts(['#tr-kcal', 'kcal'], ['#tr-carbs', 'g']);
       if (!a) break;
       st.train.kcal = Math.round(a[0]);
       st.train.carbs = Math.round(a[1]);
@@ -3790,7 +3843,7 @@ document.addEventListener('click', ev => {
     case 'weekStart': st.weekStart = +b.dataset.v; saveSettings(); render(); break;
     case 'extras': st.extras = !st.extras; saveSettings(); render(); break;
     case 'saveExtras': {
-      const a = fieldAmounts('#x-fiber', '#x-sugar', '#x-sodium');
+      const a = fieldAmounts(['#x-fiber', 'g'], ['#x-sugar', 'g'], ['#x-sodium', 'mg']);
       if (!a) break;
       st.fiber = Math.round(a[0]) || st.fiber;
       st.sugar = Math.round(a[1]) || st.sugar;
@@ -3802,7 +3855,7 @@ document.addEventListener('click', ev => {
     }
     case 'caffeine': st.caffeine = !st.caffeine; saveSettings(); render(); break;
     case 'saveCaffeine': {
-      const a = fieldAmounts('#c-max', '#c-hours');
+      const a = fieldAmounts(['#c-max', 'mg'], ['#c-hours', 'h']);
       if (!a) break;
       st.caffeineMax = Math.round(a[0]) || 400;
       const bt = ($('#c-bed') || {}).value;
@@ -3881,7 +3934,7 @@ document.addEventListener('input', ev => {
   if (t.dataset.inc){ S.incKey = t.checked; return; }
   if (t.dataset.help){
     const h = S.settings.helper, k = t.dataset.help;
-    h[k] = t.tagName === 'SELECT' ? t.value : helperText(t.value);
+    h[k] = t.tagName === 'SELECT' ? t.value : helperText(t.value, k);
     S.helperOpen = true;
     const o = $('#helperOut');
     if (o) o.innerHTML = helperOut(helperCalc(h));
@@ -3897,7 +3950,7 @@ document.addEventListener('input', ev => {
   }
   if (t.dataset.set && /^t-(protein|carbs|fat)$/.test(t.id)){
     const m = $('#macroSum');
-    if (m) m.textContent = macroSum(...['#t-protein', '#t-carbs', '#t-fat'].map(id => parseAmount(($(id) || {}).value) || 0));
+    if (m) m.textContent = macroSum(...['#t-protein', '#t-carbs', '#t-fat'].map(id => amountIn(($(id) || {}).value, 'g').n || 0));
     return;
   }
   if (!R) return;
@@ -3907,7 +3960,7 @@ document.addEventListener('input', ev => {
   else R[t.dataset.bind] = t.type === 'checkbox' ? t.checked : t.value;
     if (R.kind === 'sb'){ sbRefresh(); return; }
     if (R.kind === 'label' && t.dataset.bind === 'custom'){
-      const n = parseAmount(t.value);
+      const n = amountIn(t.value, 'count').n;
       if (n > 0) {
         const it = { ...R.item, mult: n }, x = eff(it), tot = $('#lb-tot');
         if (tot) tot.innerHTML = `<b class="num">${fmt(x.kcal)} cal</b><span class="num">Protein ${fmt1(x.protein)} g · Carbs ${fmt1(x.carbs)} g · ` +
@@ -3921,7 +3974,7 @@ document.addEventListener('input', ev => {
     const f = t.dataset.f;
     if (f === 'remember'){ it.remember = t.checked; return; }
     if (f === 'name' || f === 'portion') it[f] = t.value;
-    else { const raw = t.value.trim(), v = raw ? parseAmount(raw) : 0; if (isNaN(v)) return; it[f] = v; fieldErr(t, false); }
+    else { const raw = t.value.trim(), v = raw ? nutrIn(f, raw).n : 0; if (isNaN(v)) return; it[f] = v; fieldErr(t, false); }
     it.edited = true; if (it.remember === undefined) it.remember = true; delete it.mine;
     refreshEdit();
   }
@@ -3946,7 +3999,7 @@ document.addEventListener('change', ev => {
   if (t.dataset.train){ const d = dayOf(S.date); if (t.checked === plannedTraining(S.date)) delete d.train; else d.train = t.checked; saveDay(S.date); render(); }
   if (t.dataset.help){
     const h = S.settings.helper;
-    h[t.dataset.help] = t.tagName === 'SELECT' ? t.value : helperText(t.value);
+    h[t.dataset.help] = t.tagName === 'SELECT' ? t.value : helperText(t.value, t.dataset.help);
     const o = $('#helperOut');
     if (o) o.innerHTML = helperOut(helperCalc(h));
     saveKV('settings', S.settings);
