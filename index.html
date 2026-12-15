@@ -387,6 +387,8 @@ const DRINKS = [
   { name: 'Cocktail', portion: 'a typical one', dtype: 'cocktail', ml: 180, alcohol: true, std: 1.5, kcal: 220, carbs: 22, sugar: 20 },
   { name: 'Hard seltzer', portion: '12 oz', dtype: 'seltzer', ml: 355, alcohol: true, std: 1, kcal: 100, carbs: 2, sugar: 1 },
 ];
+// My standard foods: one tap on Today adds them all to the One tap row (once; items already there are skipped)
+const STD_FOODS = [{"id":"stdpremier","title":"Premier Protein shake","type":"drink","desc":"","exact":true,"items":[{"name":"Premier Protein shake","portion":"11 oz","kind":"drink","dtype":"shake","ml":325,"alcohol":false,"std":0,"mult":1,"kcal":160,"protein":30,"carbs":4,"fat":3,"sugar":1,"sodium":230}]},{"id":"stdisopure2","title":"Double Isopure shake","type":"drink","desc":"2 scoops Isopure Zero Carb, mixed with water","exact":false,"items":[{"name":"Isopure Zero Carb, 2 scoops","portion":"2 scoops in about 12 oz water","kind":"drink","dtype":"shake","ml":355,"alcohol":false,"std":0,"mult":1,"kcal":220,"protein":50,"carbs":0,"fat":1}]},{"id":"stdbanana","title":"Banana","type":"meal","desc":"","exact":false,"items":[{"name":"Banana","portion":"1 medium","kind":"food","ml":0,"mult":1,"kcal":105,"protein":1,"carbs":27,"fat":0,"fiber":3,"sugar":14}]},{"id":"stdcottage","title":"Cottage cheese, 1 cup","type":"meal","desc":"Member’s Mark 4% (Sam’s Club)","exact":false,"items":[{"name":"Cottage cheese, Member’s Mark 4%","portion":"1 cup","kind":"food","ml":0,"mult":1,"kcal":220,"protein":24,"carbs":9,"fat":10,"sugar":6}]},{"id":"stdmamba","title":"Mamba candy","type":"meal","desc":"","exact":false,"items":[{"name":"Mamba fruit chews","portion":"1 serving (5 pieces)","kind":"food","ml":0,"mult":1,"kcal":110,"protein":0,"carbs":24,"fat":1.5,"sugar":19}]},{"id":"stdmuffinbutter","title":"English muffin with butter","type":"meal","desc":"","exact":false,"items":[{"name":"Thomas’ Original English muffin","portion":"1 muffin","kind":"food","ml":0,"mult":1,"kcal":150,"protein":5,"carbs":28,"fat":1,"fiber":1,"sugar":2,"sodium":230},{"name":"Member’s Mark butter","portion":"1 tbsp","kind":"food","ml":0,"mult":1,"kcal":100,"protein":0,"carbs":0,"fat":11,"sodium":90}]},{"id":"stdmuffincheese","title":"English muffin, butter and provolone","type":"meal","desc":"","exact":false,"items":[{"name":"Thomas’ Original English muffin","portion":"1 muffin","kind":"food","ml":0,"mult":1,"kcal":150,"protein":5,"carbs":28,"fat":1,"fiber":1,"sugar":2,"sodium":230},{"name":"Member’s Mark butter","portion":"1 tbsp","kind":"food","ml":0,"mult":1,"kcal":100,"protein":0,"carbs":0,"fat":11,"sodium":90},{"name":"Member’s Mark provolone","portion":"1 slice","kind":"food","ml":0,"mult":1,"kcal":80,"protein":6,"carbs":0,"fat":6}]}];
 const ICON = {
   cam: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 8h3l2-3h6l2 3h3v11H4z"/><circle cx="12" cy="13" r="3.5"/></svg>',
   label: '<svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="1"/><path d="M8 7h8M8 10.5h8M8 13.5h5M8 16.5h6"/></svg>',
@@ -962,6 +964,7 @@ function quickAdd(date){
     const yes = entriesOf(y).filter(e => e.type === 'meal' && e.meal === slot && !e.status && e.items.length);
     if (!has && yes.length) rows.push(`<button type="button" class="chip repeat" data-act="repeat" data-v="${slot}" id="repeat-${slot}">Repeat yesterday's ${MEAL_NAME[slot].toLowerCase()}<span class="num">${fmt(yes.reduce((a, e) => a + sumItems(e.items).kcal, 0))}</span></button>`);
   }
+  if (!S.meta.stdAdded && STD_FOODS.some(m => !S.saved.some(s => s.id === m.id))) rows.push(`<button type="button" class="chip repeat" data-act="addStd" id="addStd">+ My standard foods</button>`);
   const saved = S.saved.map(m => `<button type="button" class="chip" data-act="addSaved" data-id="${esc(m.id)}" id="sv-${esc(m.id)}">${esc(m.title)}<span class="num">${fmt(sumItems(m.items).kcal)}</span></button>`);
   const recent = recentFoods().map(e => `<button type="button" class="chip" data-act="addRecent" data-id="${esc(e.id)}" id="rc-${esc(e.id)}">${esc(e.title)}<span class="num">${fmt(sumItems(e.items).kcal)}</span></button>`);
   if (!rows.length && !saved.length && !recent.length) return '';
@@ -1792,14 +1795,15 @@ function restoreText(text){
     if (typeof d.train === 'boolean' && day.train == null) day.train = d.train;
     ne += add.length; saveDay(d.date);
   }
-  if (Array.isArray(o.saved)){ const have = new Set(S.saved.map(m => m.id)); const add = o.saved.filter(m => m && m.id && !have.has(m.id)); if (add.length){ S.saved = [...S.saved, ...add].slice(0, 60); saveKV('saved', S.saved); } }
+  let nsv = 0;
+  if (Array.isArray(o.saved)){ const have = new Set(S.saved.map(m => m.id)); const add = o.saved.filter(m => m && m.id && !have.has(m.id)); if (add.length){ const before = S.saved.length; S.saved = [...S.saved, ...add].slice(0, 60); nsv = S.saved.length - before; saveKV('saved', S.saved); } }
   if (Array.isArray(o.sbImported)){ const add = o.sbImported.filter(x => typeof x === 'string' && !S.sbImported.includes(x)); if (add.length){ S.sbImported = [...S.sbImported, ...add].slice(-500); saveKV('sbImported', S.sbImported); } }
   if (o.foods && typeof o.foods === 'object'){ let n = 0; for (const [k, f] of Object.entries(o.foods)) if (!S.foods[k] && f && typeof f === 'object'){ S.foods[k] = f; n++; } if (n) saveKV('foods', S.foods); }
   if (o.settings && (o.settingsSaved || o.kind === 'fuel-log-backup') && !S.meta.settingsSaved){ S.settings = mergeSettings(o.settings); saveSettings(); }
   let key = false;
   if (typeof o.apiKey === 'string' && o.apiKey.trim() && !S.apiKey){ S.apiKey = o.apiKey; saveKV('secret', S.apiKey); key = true; }
   S.meta.moveDone = true; saveMeta();
-  toast(ne ? `Restored ${plural(ne, 'entry', 'entries')}${nd ? ` across ${plural(nd, 'new day')}` : ''}${key ? ', plus your API key' : ''}.` : key ? 'Added your API key. Your log was already here.' : 'Nothing new to add. This phone already has all of it.');
+  toast(ne ? `Restored ${plural(ne, 'entry', 'entries')}${nd ? ` across ${plural(nd, 'new day')}` : ''}${nsv ? `, plus ${plural(nsv, 'one-tap meal')}` : ''}${key ? ', plus your API key' : ''}.` : nsv ? `Added ${plural(nsv, 'one-tap meal')}${key ? ' and your API key' : ''}.` : key ? 'Added your API key. Your log was already here.' : 'Nothing new to add. This phone already has all of it.');
   render(); processQueue();
   return true;
 }
@@ -2272,6 +2276,7 @@ document.addEventListener('click', ev => {
     case 'undoWater': removeEntry(b.dataset.id); toast('Removed the last water'); break;
     case 'drinks': openSheet({ kind: 'drinks' }); break;
     case 'addDrink': closeSheet(); addDrink(DRINKS[i]); break;
+    case 'addStd': { const add = STD_FOODS.filter(m => !S.saved.some(s => s.id === m.id)).slice(0, Math.max(0, 60 - S.saved.length)); if (add.length){ S.saved = [...S.saved, ...clone(add)]; saveKV('saved', S.saved); } S.meta.stdAdded = true; saveMeta(); render(); toast(add.length ? `Added ${plural(add.length, 'food')} to One tap` : 'Your standard foods are already in One tap'); break; }
     case 'addSaved': { const m = S.saved.find(x => x.id === b.dataset.id); if (m){ const e = copyEntryTo(S.date, { ...m, src: 'saved' }); e.src = 'saved'; addEntry(S.date, e); } break; }
     case 'addRecent': { const f = findEntry(b.dataset.id); if (f) addEntry(S.date, copyEntryTo(S.date, f.e)); break; }
     case 'repeat': {
