@@ -1284,7 +1284,7 @@ function toJpeg(file, max = 1568){
   });
 }
 // the queue: photos and descriptions waiting to be read (no connection, or quick snap)
-async function enqueue(q){ S.queue.push(q); try { await idbPut('queue', q.id, q); } catch (e){ failSave(); } }
+async function enqueue(q){ S.queue.push(q); try { await idbPut('queue', q.id, q); return true; } catch (e){ failSave(); return false; } }
 async function dequeue(id){ S.queue = S.queue.filter(q => q.id !== id); try { await idbDel('queue', id); } catch (e){} }
 function placeholder(date, q){
   const e = {
@@ -1308,20 +1308,30 @@ function entryTime(date){
   if (date === todayKey()) return now.getTime();
   const d = parseKey(date); d.setHours(now.getHours(), now.getMinutes(), 0, 0); return d.getTime();
 }
+// resolves to the new entry's id once the entry and its photo or text are stored (null if they couldn't be)
 async function queueRead({ kind, mode, blob, text, caption, date, t, meal, err }){
   date = date || S.date; t = t || entryTime(date);
   const q = { id: newId(), entryId: newId(), kind, mode, blob: blob || null, text: text || '', caption: caption || '', date, t, meal: meal || '', error: err || null };
-  placeholder(date, q);
-  await enqueue(q);
+  const e = placeholder(date, q);
+  const stuck = err && !retryable(err); // e.g. a key that didn't work: kept for "Try again now" once it's fixed, not retried by itself
+  if (stuck){ e.status = 'failed'; e.error = errText(err); saveDay(date); }
+  const day = lastSave, ok = await enqueue(q) && await day;
   render();
-  if (err){ scheduleRetry(err); return; } // a read that just failed waits qDelay: no immediate second try (and no retry storm on a busy 529)
-  processQueue();
+  if (stuck) return ok ? q.entryId : null;
+  if (err) scheduleRetry(err); // a read that just failed waits qDelay: no immediate second try (and no retry storm on a busy 529)
+  else processQueue();
+  return ok ? q.entryId : null;
 }
 // wait qDelay (45 s, doubling to 10 min) before the queue tries again. A real "no connection" while the phone says it is offline
 // waits for the 'online' event instead; a network error while it says it is online (flaky signal, SDK timeout) still retries by itself.
 function scheduleRetry(err){
   if (err && err.kind === 'offline' && navigator.onLine === false) return;
   clearTimeout(qRetryT); qRetryT = setTimeout(processQueue, qDelay); qDelay = Math.min(qDelay * 2, 600000);
+}
+// a read photo or text leaves the queue store only once its entry is stored; if that save failed it stays stored (read again on the
+// next start) but leaves the queue in memory, so it isn't read twice now
+async function doneWith(q, date){
+  if (await saveDay(date)) await dequeue(q.id); else S.queue = S.queue.filter(x => x !== q);
 }
 async function processQueue(){
   if (S.readOnly) return;
@@ -1366,14 +1376,13 @@ async function processQueue(){
           note: result.note ? `${one} ${result.note}` : one
         });
       } else {
-        if (!result.items.length){ e.status = 'failed'; e.error = result.note || 'No food or drink found in that photo.'; delete e.qid; saveDay(again.date); await dequeue(q.id); render(); continue; }
+        if (!result.items.length){ e.status = 'failed'; e.error = result.note || 'No food or drink found in that photo.'; delete e.qid; await doneWith(q, again.date); render(); continue; }
         Object.assign(e, { title: result.title, desc: result.desc, items: result.items, confidence: result.confidence, note: result.note, reviewed: false, exact: false });
       }
       e.type = typeOf(e.items);
       if (e.type !== 'meal') delete e.meal; else e.meal = e.meal || mealFor(new Date(e.t));
       delete e.status; delete e.error; delete e.qid;
-      saveDay(again.date);
-      await dequeue(q.id); qDelay = 45000;
+      await doneWith(q, again.date); qDelay = 45000;
       const x = sumItems(e.items);
       toast(`${q.kind === 'photo' ? 'Read your photo' : 'Read'}: ${e.title}, ${fmt(x.kcal)} cal`);
       if (x.caffeine > 0 && S.settings.caffeine && afterCutoff(e.t)) setTimeout(() => toast(`That has caffeine, and it's after your ${cutoffText()} cutoff.`), 3300);
@@ -1415,6 +1424,41 @@ function removeEntry(id){
   d.entries = d.entries.filter(x => x.id !== id);
   const q = S.queue.find(x => x.entryId === id); if (q) dequeue(q.id);
   saveDay(f.date); render();
+}
+// removes an entry (and the photo or description waiting to be read for it) and returns a function that puts both back as they were
+function takeOut(id){
+  const f = findEntry(id); if (!f) return () => {};
+  const e = f.e, date = f.date, qi = S.queue.findIndex(x => x.entryId === id), q = qi >= 0 ? S.queue[qi] : null;
+  removeEntry(id);
+  return () => {
+    if (findEntry(id)) return;
+    if (q && !S.queue.includes(q)){ S.queue.splice(Math.min(qi, S.queue.length), 0, q); idbPut('queue', q.id, q).catch(failSave); }
+    addEntry(date, e, true);
+    if (q && !(q.error && !retryable(q.error))) processQueue();
+  };
+}
+// a new entry stands in for an old one (a description for a photo that couldn't be read): the old one, and its waiting photo, go only
+// once the new one is stored. Returns the Undo, which removes the new one and puts the old one back.
+function swapIn(newId, oldId){
+  let back = null, undone = false;
+  if (oldId) lastSave.then(ok => { if (ok && !undone && findEntry(newId)) back = takeOut(oldId); });
+  return () => { undone = true; removeEntry(newId); if (back) back(); };
+}
+// replaces an entry with a new version, maybe on another day. The day it goes to is stored first and only then is it taken off the
+// day it was on, so a failed save can leave a copy behind but never loses it.
+function putEntry(id, next, date){
+  const f = findEntry(id); if (!f) return;
+  const from = f.date, prev = f.e, sortT = d => d.entries.sort((a, b) => a.t - b.t);
+  const to = dayOf(date); to.entries = to.entries.filter(x => x.id !== id); to.entries.push(next); sortT(to);
+  if (from === date){ saveDay(date); render(); return; }
+  const src = S.days.get(from); src.entries = src.entries.filter(x => x.id !== id);
+  saveDay(date).then(ok => {
+    if (ok){ saveDay(from); return; }
+    const d = S.days.get(date); if (d) d.entries = d.entries.filter(x => x !== next); // not stored: back where it was
+    const s = dayOf(from); if (!s.entries.some(x => x.id === id)){ s.entries.push(prev); sortT(s); }
+    render();
+  });
+  render();
 }
 function makeEntry(date, type, items, extra){
   return Object.assign({ id: newId(), t: entryTime(date), type, items: items.map(it => ({ ...it, mult: it.mult || 1 })) }, extra);
@@ -2206,6 +2250,8 @@ function closeSheet(){
   if (S.sheet && S.sheet.photos) S.sheet.photos.forEach(p => URL.revokeObjectURL(p.url));
   if (S.sheet && S.sheet.kind === 'photo') URL.revokeObjectURL(S.sheet.url);
   if (S.sheet && S.sheet.kind === 'sb' && S.sbQ[0] === S.sheet.item) sbPutOff(S.sheet.item); // closing the review sheet = "Not now" for that one
+  const sb = S.sheet && S.sheet.sb, sbIt = sb && S.sbQ.find(q => q.p.id === sb.p.id);
+  if (sbIt) sbPutOff(sbIt); // so is closing its estimate or its numbers before they're added
   S.sheet = null; sheetEl.hidden = true; panelEl.innerHTML = '';
   document.body.classList.remove('locked');
   document.querySelector('.wrap').inert = false;
@@ -2402,22 +2448,24 @@ function saveEdit(){
     };
     if (type === 'meal') e.meal = d.meal;
     if (R.sb){ e.src = 'supperboard'; e.sbId = R.sb.p.id; e.exact = false; }
+    const sb = R.sb;
     addEntry(date, e, true);
-    if (R.sb) sbSaved(R.sb.p.id, R.sb.source);
+    if (sb){ sbDone(sb.p.id); sbSaved(sb.p.id, sb.source); }
+    const undo = swapIn(e.id, R.replaces);
     if (R.keep) keepAsSaved(e);
     closeSheet();
-    toast(`Added ${title}${learned ? ' and remembered your numbers' : ''}`, () => removeEntry(e.id));
+    toast(`Added ${title}${learned ? ' and remembered your numbers' : ''}`, () => { undo(); if (sb) sbUndo(sb.item || sb); });
+    if (sb) sbNext();
     return;
   }
   const f = findEntry(R.entryId); if (!f) { closeSheet(); return; }
   const e = { ...f.e, t: when.getTime(), type, title, desc: d.desc, caption: (d.caption || '').trim(), items, reviewed: true, exact: !!d.exact, note: d.note, confidence: d.confidence };
   if (type === 'meal') e.meal = d.meal; else delete e.meal;
-  const from = S.days.get(f.date);
-  from.entries = from.entries.filter(x => x.id !== e.id);
-  saveDay(f.date);
-  const to = dayOf(date); to.entries.push(e); to.entries.sort((a, b) => a.t - b.t); saveDay(date);
+  const prev = f.e, from = f.date;
+  putEntry(e.id, e, date);
   closeSheet();
-  toast(date !== f.date ? `Moved to ${dayWord(date)}` : learned ? 'Saved, and remembered your numbers' : 'Saved');
+  // Undo puts the old version back, on its old day
+  toast(date !== from ? `Moved to ${dayWord(date)}` : learned ? 'Saved, and remembered your numbers' : 'Saved', () => putEntry(e.id, prev, from));
 }
 function failedSheet(R){
   const f = findEntry(R.id); if (!f) return `${head('Entry')}<p>This entry was removed.</p>`;
@@ -2456,6 +2504,8 @@ function labelSheet(R){
     ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
     <button type="button" class="primary" data-act="saveLabel" id="saveLabel">Add to ${esc(dayWord(R.date))}</button>`;
 }
+const swapNote = R => R.replaces && findEntry(R.replaces) ? '<p class="note" id="ds-swap">This takes the place of the photo, at its day, time and meal. ' +
+  'The photo stays in your log until this is added.</p>' : '';
 function describeSheet(R){
   if (R.mode === 'manual' || !S.apiKey){
     const m = R.manual, ex = S.settings.extras;
@@ -2471,8 +2521,8 @@ function describeSheet(R){
         `<button type="button" class="chip" data-act="manualMeal" data-v="${k}" aria-pressed="${R.meal === k}" ` +
         `id="mm-${k}">${l}</button>`).join('')}</div>
       ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
-      <button type="button" class="primary" data-act="addManual" id="mn-add">Add to ${esc(dayWord(R.sb ? R.sb.date : S.date))}</button>
-      ${S.apiKey ? `<button type="button" class="linkish" data-act="aiMode" id="mn-ai">Describe it instead</button>` :
+      ${swapNote(R)}<button type="button" class="primary" data-act="addManual" id="mn-add">Add to ${esc(dayWord(R.sb ? R.sb.date : R.date || S.date))}</button>
+      ${R.sb ? '' : S.apiKey ? `<button type="button" class="linkish" data-act="aiMode" id="mn-ai">Describe it instead</button>` :
         `<p class="note">With your Claude API key, you can describe food in words instead.</p>`}`;
   }
   return `${head('Describe it')}
@@ -2480,7 +2530,7 @@ function describeSheet(R){
       `placeholder="e.g. Two scrambled eggs, wheat toast with butter, and a large black coffee" data-autofocus>${esc(R.text)}</textarea></label>
     <p class="note">Include sizes when you know them, like “12 oz steak” or “half a plate of pasta”.${navigator.onLine === false ?
       " You're offline, so it'll be read when you're back online." : ''}</p>
-    ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
+    ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}${swapNote(R)}
     <button type="button" class="primary" data-act="readText" id="ds-read">${navigator.onLine === false || S.settings.quick ? 'Add it' : 'Read it'}</button>
     <button type="button" class="linkish" data-act="manualMode" id="ds-manual">Enter the numbers myself</button>`;
 }
@@ -2697,7 +2747,7 @@ Suggest 4 snacks that fit what's left and suit the time of day. Put foods this p
 // ===================================================================
 // reading a new photo or description (quick snap off, or labels)
 // ===================================================================
-async function readNow({ blob, text, caption, mode, date, t, meal, sb }){
+async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces }){
   date = date || S.date;
   const url = blob ? URL.createObjectURL(blob) : null;
   openSheet({ kind: 'reading', title: mode === 'label' ? 'Reading the label' : blob ? 'Reading your photo' : 'Reading your description', url, text, started: Date.now() });
@@ -2729,18 +2779,11 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb }){
       stopTicker(); readCtl = null;
       if (!r.items.length){
         if (sb) return sbBack(sb, r.note || "Couldn't find food in that.");
-        openSheet({
-          kind: 'describe',
-          mode: 'ai',
-          text: text || caption || '',
-          error: r.note || 'No food or drink found. Describe it instead?',
-          meal: mealFor(new Date()),
-          manual: {}
-        });
+        openSheet(describeAgain({ text, caption, date, t, meal, replaces }, r.note || 'No food or drink found. Describe it instead?'));
         return;
       }
       if (sb) r.title = sb.p.name;
-      openNewEdit({ ...r, caption }, blob ? 'photo' : 'text', date, { deleted: !!blob, sb }, { t, meal });
+      openNewEdit({ ...r, caption }, blob ? 'photo' : 'text', date, { deleted: !!blob, sb, replaces }, { t, meal });
     }
   } catch (e){
     stopTicker(); readCtl = null;
@@ -2749,12 +2792,26 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb }){
     if (e && e.kind === 'cancel'){ closeSheet(); return; }
     if (e && retryable(e)){
       closeSheet();
-      await queueRead({ kind: blob ? 'photo' : 'text', mode: mode || 'meal', blob, text, caption, date, t, meal, err: e });
+      const id = await queueRead({ kind: blob ? 'photo' : 'text', mode: mode || 'meal', blob, text, caption, date, t, meal, err: e });
+      if (id && replaces) takeOut(replaces);
       toast(e.kind === 'offline' ? "No connection. It's saved and will be read when you're back online." : "Claude is busy. It's saved and will be read in a bit.");
       return;
     }
-    openSheet({ kind: 'describe', mode: 'ai', text: text || caption || '', error: errText(e && e.kind ? e : { kind: 'api' }), meal: mealFor(new Date()), manual: {} });
+    const err = e && e.kind ? e : { kind: 'api' };
+    // a photo that couldn't be read (a key that didn't work, a refused request) is kept, with its day, time and meal, for "Try again now"
+    if (blob){
+      closeSheet();
+      const id = await queueRead({ kind: 'photo', mode: mode || 'meal', blob, caption, date, t, meal, err });
+      if (id) openSheet({ kind: 'failed', id }); else toast(errText(err));
+      return;
+    }
+    openSheet(describeAgain({ text, caption, date, t, meal, replaces }, errText(err)));
   }
+}
+// the describe sheet again after a description couldn't be read: the text, and the day, time and meal it was for, are kept
+function describeAgain({ text, caption, date, t, meal, replaces }, error){
+  const R = { kind: 'describe', mode: 'ai', text: text || caption || '', error, meal: meal || mealFor(new Date()), manual: {} };
+  return replaces || t ? Object.assign(R, { date, t, replaces }) : R;
 }
 async function onPhoto(file, mode){
   if (!file) return;
@@ -2869,6 +2926,7 @@ function normEntry(e, date){
 }
 function hash32(str){ let h = 0x811c9dc5; for (let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); }
 function restoreText(text){
+  if (S.readOnly){ toast(RO_MSG); return false; }
   let o;
   try { o = JSON.parse(String(text || '').trim()); } catch (e){ toast("That doesn't look like a Fuel Log backup."); return false; }
   if (!o || typeof o !== 'object' || !Array.isArray(o.days)){ toast("That doesn't look like a Fuel Log backup."); return false; }
@@ -3170,16 +3228,25 @@ function sbReview(){
   openSheet({ kind: 'sb', item: it, p: it.p, source: it.source, name: it.p.name, meal: it.p.meal, servings: String(it.p.servingsEaten), addOn: false, error: '' });
 }
 // move on after one is dealt with
-function sbNext(){ if (S.sbQ.length && !S.sbQ[0].later) sbReview(); else closeSheet(); }
+function sbNext(){ if (S.sbQ.length && !S.sbQ[0].later) sbReview(); else if (S.sheet) closeSheet(); }
+// a meal stays in the queue while you work on it (estimate, numbers by hand) and leaves only once its entry is in the log
+function sbDone(id){ S.sbQ = S.sbQ.filter(q => q.p.id !== id); }
+// Undo of an added meal: it can come back. An inbox meal returns to the inbox; a pasted one exists nowhere else, so it waits here again.
+function sbUndo(it){
+  sbUnmark(it.p.id);
+  if (it.source === 'inbox'){ ibUndo(it.p.id); return; }
+  if (!S.sbQ.some(q => q.p.id === it.p.id)){ it.later = true; S.sbQ.push(it); S.sbHide = false; render(); }
+}
 // "Not now": a pasted meal exists nowhere else, so it stays in the queue (at the back, for this session) and the Today banner offers it again.
 // An inbox meal is still in the inbox, so it just leaves the queue and comes back on the next inbox check.
 function sbPutOff(it){
-  if (S.sbQ[0] === it) S.sbQ.shift();
+  const i = S.sbQ.indexOf(it); if (i >= 0) S.sbQ.splice(i, 1);
   if (it.source === 'paste' && !S.sbQ.includes(it)){ it.later = true; S.sbQ.push(it); }
 }
 // a read of the estimate failed or was stopped: put it back in the queue and show the review again
 function sbBack(sb, msg){
-  if (!S.sbQ.some(q => q.p.id === sb.p.id)) S.sbQ.unshift(sb.item || { p: sb.p, source: sb.source });
+  const it = S.sbQ.find(q => q.p.id === sb.p.id) || sb.item || { p: sb.p, source: sb.source };
+  S.sbQ = [it, ...S.sbQ.filter(q => q !== it)]; // it never left the queue; it's the one reviewed again
   sbReview();
   if (msg && S.sheet){ S.sheet.error = msg; renderSheet(); }
 }
@@ -3232,22 +3299,21 @@ function sbAdd(){
   const n = sbReadServings(R); if (!n) return;
   const name = (R.name || '').trim().slice(0, 80) || p.name, date = sbDate(p);
   const e = makeEntry(date, 'meal', [sbItem(p, n, R.addOn, name)], { title: name, meal: R.meal, src: 'supperboard', sbId: p.id, exact: false, reviewed: true });
-  S.sbQ.shift();
   addEntry(date, e, true);
+  sbDone(p.id);
   sbSaved(p.id, R.source);
-  toast(`Added ${name}${date !== S.date ? ` to ${dayWord(date)}` : ''}`, () => { removeEntry(e.id); sbUnmark(p.id); ibUndo(p.id); });
+  const it = R.item;
+  toast(`Added ${name}${date !== S.date ? ` to ${dayWord(date)}` : ''}`, () => { removeEntry(e.id); sbUndo(it); });
   sbNext();
 }
 function sbEstimate(){
   const R = S.sheet, p = R.p, n = sbReadServings(R); if (!n) return;
   if (navigator.onLine === false){ R.error = "You're offline. Try again when you're back online, or enter the numbers yourself."; renderSheet(); return; }
   const text = sbDescribeText({ ...p, name: (R.name || '').trim() || p.name }, n);
-  S.sbQ.shift();
   readNow({ text, caption: '', mode: 'meal', date: sbDate(p), meal: R.meal, sb: { p: { ...p, name: (R.name || '').trim().slice(0, 80) || p.name }, source: R.source, item: R.item, servings: n } });
 }
 function sbManual(){
   const R = S.sheet, p = R.p, ps = sbServ(R).n, n = ps > 0 && ps <= 20 ? ps : p.servingsEaten;
-  S.sbQ.shift();
   openSheet({
     kind: 'describe',
     mode: 'manual',
@@ -3255,7 +3321,7 @@ function sbManual(){
     error: '',
     meal: R.meal,
     manual: { name: (R.name || '').trim().slice(0, 80) || p.name },
-    sb: { p, source: R.source, date: sbDate(p), servings: n }
+    sb: { p, source: R.source, item: R.item, date: sbDate(p), servings: n }
   });
 }
 // the entry is in the day (so it already counts as a duplicate). Once the day is stored, and if it wasn't undone meanwhile,
@@ -3557,13 +3623,14 @@ document.addEventListener('click', ev => {
     case 'readText': {
       const text = (R.text || '').trim();
       if (!text){ R.error = 'Type what you ate or drank first.'; renderSheet(); break; }
+      const at = { date: R.date, t: R.t, meal: R.replaces ? R.meal : '' }, old = R.replaces;
       if (navigator.onLine === false || st.quick){
         closeSheet();
-        queueRead({ kind: 'text', mode: 'meal', text, caption: '' });
+        queueRead({ kind: 'text', mode: 'meal', text, caption: '', ...at }).then(id => { if (id && old) takeOut(old); });
         toast(navigator.onLine === false ? "Saved. It'll be read when you're back online." : 'Added. Reading it now…');
         break;
       }
-      readNow({ text, caption: '', mode: 'meal' }); break;
+      readNow({ text, caption: '', mode: 'meal', ...at, replaces: old }); break;
     }
     case 'addManual': {
       const m = R.manual, n = k => String(m[k] || '').trim() ? nutrIn(k, m[k]).n : 0;
@@ -3573,12 +3640,15 @@ document.addEventListener('click', ev => {
       if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ R.error = 'Enter at least the calories.'; renderSheet(); break; }
       const it = { name: m.name.trim().slice(0, 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : '', kind: 'food', ml: 0 };
       for (const k of NUTR) it[k] = n(k);
-      const date = R.sb ? R.sb.date : S.date;
-      const e = makeEntry(date, 'meal', [it], { title: it.name.slice(0, R.sb ? 80 : 40), desc: '', meal: R.meal, src: R.sb ? 'supperboard' : 'manual', exact: !R.sb, reviewed: true });
-      if (R.sb) e.sbId = R.sb.p.id;
-      const sb = R.sb;
-      closeSheet(); addEntry(date, e);
+      const date = R.sb ? R.sb.date : R.date || S.date, sb = R.sb, old = R.replaces;
+      const e = makeEntry(date, 'meal', [it], { title: it.name.slice(0, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual', exact: !sb, reviewed: true });
+      if (R.t) e.t = R.t;
+      if (sb){ e.sbId = sb.p.id; sbDone(sb.p.id); }
+      closeSheet(); addEntry(date, e, true);
       if (sb) sbSaved(sb.p.id, sb.source);
+      const undo = swapIn(e.id, old);
+      toast(`Added ${e.title}${date !== S.date ? ` to ${dayWord(date)}` : ''}`, () => { undo(); if (sb) sbUndo(sb.item || sb); });
+      if (sb) sbNext();
       break;
     }
     case 'coach': openSheet({ kind: 'coach', mode: 'fit', text: '', photos: [], busy: false, result: null, error: '' }); break;
@@ -3632,20 +3702,13 @@ document.addEventListener('click', ev => {
     case 'open': openExistingEdit(b.dataset.id); break;
     case 'retryEntry': { const id = R.id; closeSheet(); retryQueued(id); break; }
     case 'describeInstead': {
-      const f = findEntry(R.id);
-      const cap = f ? f.e.caption || '' : '';
-      if (f) removeEntry(f.e.id);
-      openSheet({
-        kind: 'describe',
-        mode: S.apiKey ? 'ai' : 'manual',
-        text: cap,
-        error: '',
-        meal: mealFor(new Date()),
-        manual: {}
-      });
+      // the photo's entry stays (and its photo stays queued) until the description is in the log; it keeps the photo's day, time and meal
+      const f = findEntry(R.id); if (!f){ closeSheet(); break; }
+      openSheet({ kind: 'describe', mode: S.apiKey ? 'ai' : 'manual', text: f.e.caption || '', error: '', manual: {},
+        meal: f.e.meal || mealFor(new Date(f.e.t)), date: f.date, t: f.e.t, replaces: f.e.id });
       break;
     }
-    case 'removeFailed': if (!R.confirmDel){ R.confirmDel = true; renderSheet(); break; } { const id = R.id; closeSheet(); removeEntry(id); toast('Removed'); } break;
+    case 'removeFailed': if (!R.confirmDel){ R.confirmDel = true; renderSheet(); break; } { const id = R.id; closeSheet(); toast('Removed', takeOut(id)); } break;
     case 'goTargets': S.helperOpen = true; setTab('settings'); setTimeout(() => { const h = $('#helper'); if (h){ h.open = true; h.scrollIntoView({ block: 'start' }); } }, 50); break;
     case 'targetsTipDone': S.meta.targetsTipDone = true; saveMeta(); render(); break;
     case 'homeTipDone': S.meta.homeTipDone = true; saveMeta(); render(); break;
@@ -3731,7 +3794,7 @@ document.addEventListener('click', ev => {
     case 'delEntry': {
       if (!R.confirmDel){ R.confirmDel = true; renderSheet(); break; }
       const f = findEntry(R.entryId); closeSheet();
-      if (f){ const keep = clone(f.e), date = f.date; removeEntry(f.e.id); toast(`Deleted ${keep.title}`, () => addEntry(date, keep, true)); }
+      if (f){ const title = f.e.title; toast(`Deleted ${title}`, takeOut(f.e.id)); }
       break;
     }
     case 'servings': R.servings = +b.dataset.v; R.custom = ''; renderSheet(); break;
