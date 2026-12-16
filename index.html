@@ -240,6 +240,12 @@ label.primary,label.btn,label.linkish{cursor:pointer}
 .sect h3,.ghead{font:900 .8235rem/1.2 var(--display);font-stretch:85%;text-transform:uppercase;letter-spacing:.06em}
 .scroll{display:flex;gap:8px;overflow-x:auto;padding-bottom:4px;scrollbar-width:none;margin-inline:-16px;padding-inline:16px}
 .scroll::-webkit-scrollbar{display:none}
+.scrollwrap{position:relative}
+.scrollwrap::before,.scrollwrap::after{content:'';position:absolute;top:0;bottom:4px;width:2.6rem;pointer-events:none;opacity:0;transition:opacity .15s;
+  display:flex;align-items:center;font-size:1.6rem;font-weight:700;line-height:1;color:var(--ink)}
+.scrollwrap::after{content:'›';right:-16px;justify-content:flex-end;padding-right:.6rem;background:linear-gradient(to right,transparent,var(--paper) 75%)}
+.scrollwrap::before{content:'‹';left:-16px;padding-left:.6rem;background:linear-gradient(to left,transparent,var(--paper) 75%)}
+.scrollwrap[data-more~="r"]::after,.scrollwrap[data-more~="l"]::before{opacity:1}
 .chip{border:2px solid var(--ink);background:var(--card);color:var(--ink);border-radius:999px;padding:7px 12px;min-height:44px;font-weight:600;font-size:.8235rem;white-space:nowrap;flex:none}
 .chip[aria-pressed="true"]{background:var(--ink);color:var(--card)}
 .chip .num{color:var(--muted);margin-left:5px}
@@ -552,7 +558,7 @@ function amtNum(s){
   return isFinite(n) && n >= 0 ? n : NaN;
 }
 // Unit words people type after a number, by family. "oz" alone counts as fluid ounces in a drink box.
-const UNIT_WORDS = [['floz', /^(fl\.? ?oz|fluid ounces?)$/], ['oz', /^(oz|ounces?)$/], ['ml', /^(ml|millilit(er|re)s?)$/], ['l', /^(l|lit(er|re)s?)$/],
+const UNIT_WORDS = [['floz', /^(fl\.? ?oz|fluid ounces?)$/], ['oz', /^(oz|ounces?)$/], ['ml', /^(ml|millilit(er|re)s?)$/], ['cl', /^(cl|centilit(er|re)s?)$/], ['l', /^(l|lit(er|re)s?)$/],
   ['cup', /^(cups?|c)$/], ['tbsp', /^(tbsp|tablespoons?)$/], ['tsp', /^(tsp|teaspoons?)$/], ['g', /^(g|grams?)$/], ['kg', /^(kg|kilos?|kilograms?)$/],
   ['gal', /^(gal|gals|gallons?)$/], ['qt', /^(qts?|quarts?)$/], ['pt', /^(pts?|pints?)$/],
   ['lb', /^(lbs?|pounds?)$/], ['mg', /^(mg|milligrams?)$/], ['kcal', /^(kcal|cals?|calories)$/], ['k', /^k$/], ['h', /^(h|hrs?|hours?)$/],
@@ -567,7 +573,7 @@ function parseAmountU(text){
   return { n: amtNum(m[1].trim()) * (f[0] === 'k' ? 1000 : 1), unit: f[0] };
 }
 // ml in one of each volume unit people type
-const VOL_ML = { ml: 1, l: 1000, oz: OZ, floz: OZ, cup: 236.588, tbsp: 14.787, tsp: 4.929, gal: 3785.41, qt: 946.353, pt: 473.176 };
+const VOL_ML = { ml: 1, cl: 10, l: 1000, oz: OZ, floz: OZ, cup: 236.588, tbsp: 14.787, tsp: 4.929, gal: 3785.41, qt: 946.353, pt: 473.176 };
 const WEIGHT_U = ['g', 'kg', 'lb', 'mg'];
 // Reads a typed amount for one kind of box and returns { n } or { n: NaN, err } with a message to show.
 // kcal: calories ("250", "250 cal", "1.5k"); g, mg: that unit only; count: servings ("2", "2 servings", "2x"); h: hours;
@@ -581,7 +587,7 @@ function amountIn(text, kind, bare){
   if (kind === 'vol'){
     if (VOL_ML[unit]) return { n: n * VOL_ML[unit] };
     return bad((WEIGHT_U.includes(unit) ? "That's a weight. " : unit === 'k' ? 'k is only for calories. ' : '') +
-      'Type how much you drank, like 500 ml, 16 oz, 1 L or 2 cups.');
+      'Type how much you drank, like 500 ml, 33 cl, 16 oz, 1 L or 2 cups.');
   }
   if (kind === 'weight' && (unit === 'kg' || unit === 'lb')) return { n: unit === bare ? n : unit === 'kg' ? n / 0.453592 : n * 0.453592 };
   if (unit === kind || kind === 'kcal' && unit === 'k') return { n };
@@ -641,6 +647,7 @@ const LIMITS = {
   servings: { warn: 20, max: 100 },
   mult: { max: 1000 },
   drinkMl: { max: 5000 },
+  abv: { min: 0.5, max: 95 },
   sb: { servings: 20, kcal: 5000, grams: 1000, addOn: 500, recipeServings: 1000 },
   target: { kcal: { min: 800, low: 1200, max: 8000, keep: [100, 20000] }, protein: { max: 500, keep: [0, 2000] }, carbs: { max: 1000, keep: [0, 3000] },
     fat: { max: 400, keep: [0, 2000] }, waterMl: { min: 250, max: 20000, keep: [1, 20000] }, fiber: { max: 1000, keep: [0, 1000] },
@@ -1434,12 +1441,12 @@ function mealClock(date, meal){
   const usual = meal === 'snack' ? '' : ((S.settings.remind || {}).meals || {})[meal], now = hhmm(entryTime(date));
   return usual && (date !== todayKey() || usual <= now) ? usual : now;
 }
-// from midnight to 4 AM on Today, what you log is often last night's: the photo, describe and numbers sheets offer Today or Yesterday,
-// starting on Yesterday's dinner
+// from midnight to 4 AM on Today, what you log is often last night's: the photo, describe, numbers and label sheets offer Today or Yesterday,
+// starting on Yesterday's snack at 11:59 PM (Dinner is one tap away)
 const lateNight = () => S.date === todayKey() && new Date().getHours() < 4;
 function lateStart(R){
   if (!lateNight()) return R;
-  return Object.assign(R, { late: true, date: shiftKey(todayKey(), -1), meal: 'dinner' });
+  return Object.assign(R, { late: true, date: shiftKey(todayKey(), -1), meal: 'snack' });
 }
 function dayChips(R){
   if (!R.late) return '';
@@ -1695,6 +1702,16 @@ function render(){
   try { v.innerHTML = S.readOnly ? readOnlyView() : S.tab === 'stats' ? statsView() : S.tab === 'history' ? historyView() : S.tab === 'settings' ? settingsView() : todayView(); }
   catch (e){ console.error('Fuel Log: this screen failed to show', e); v.innerHTML = fallbackView(e); }
   S.viewStale = false;
+  scrollHints();
+}
+// a row that scrolls sideways shows a fade and an arrow on each side that has more
+function scrollHints(){
+  document.querySelectorAll('.scrollwrap').forEach(w => {
+    const s = w.firstElementChild, m = [];
+    if (s.scrollLeft > 4) m.push('l');
+    if (s.scrollLeft + s.clientWidth < s.scrollWidth - 4) m.push('r');
+    w.dataset.more = m.join(' ');
+  });
 }
 function readOnlyView(){
   const why = privateLikely ? "This browser won't let Fuel Log open its storage. Turn off private browsing, then reopen Fuel Log." : 'Close Fuel Log completely and reopen it.';
@@ -1829,8 +1846,8 @@ function quickAdd(date){
     `id="rc-${esc(e.id)}">${esc(e.title)}<span class="num">${fmt(sumItems(e.items).kcal)}</span></button>`);
   if (!rows.length && !saved.length && !recent.length) return '';
   return `<section class="sect" aria-label="Quick add">
-    ${rows.length || saved.length ? `<h3>One tap</h3><div class="scroll">${rows.join('')}${saved.join('')}</div>` : ''}
-    ${recent.length ? `<h3>Recent</h3><div class="scroll">${recent.join('')}</div>` : ''}
+    ${rows.length || saved.length ? `<h3>One tap</h3><div class="scrollwrap" id="oneTap"><div class="scroll">${rows.join('')}${saved.join('')}</div></div>` : ''}
+    ${recent.length ? `<h3>Recent</h3><div class="scrollwrap" id="recentRow"><div class="scroll">${recent.join('')}</div></div>` : ''}
   </section>`;
 }
 function factsLabel(t, g){
@@ -2690,7 +2707,7 @@ function labelSheet(R){
       `<button type="button" class="chip" data-act="servings" data-v="${R.perContainer}" aria-pressed="${same(R.servings,
       R.perContainer)}" id="sv-n-all">Whole package</button>` : ''}</div></div>
     <label class="fld" for="lb-custom"><span>Or type servings</span><input id="lb-custom" data-bind="custom" inputmode="decimal" value="${esc(R.custom || '')}" placeholder="e.g. 1.25"></label>
-    ${R.item.kind === 'food' ? `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
+    ${dayChips(R)}${R.item.kind === 'food' ? `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
       `<button type="button" class="chip" data-act="labelMeal" data-v="${k}" aria-pressed="${R.meal === k}" ` +
       `id="lm-${k}">${l}</button>`).join('')}</div>` : ''}
     <div class="tot" id="lb-tot"><b class="num">${fmt(x.kcal)} cal</b><span class="num">Protein ${fmt1(x.protein)} g · Carbs ${fmt1(x.carbs)} g · Fat ${fmt1(x.fat)} g</span></div>
@@ -2713,7 +2730,12 @@ function describeSheet(R){
       ${R.sb ? '' : `<label class="check" for="mn-drink"><input type="checkbox" id="mn-drink" data-act="manualDrink"${m.drink ? ' checked' : ''}> This is a drink</label>
       ${m.drink ? `<label class="fld" for="mn-amt"><span>How much?</span><span class="in"><input id="mn-amt" data-mf="amt" inputmode="decimal" autocomplete="off" ` +
         `value="${esc(m.amt || '')}" aria-describedby="mn-amtnote"><span class="u">${esc(S.settings.unit)}</span></span></label>
-      <p class="note" id="mn-amtnote">A plain number is ${esc(S.settings.unit)}. You can also type 500 ml, 1 L, 16 oz or 2 cups. It counts toward your water.</p>` : ''}`}
+      <p class="note" id="mn-amtnote">A plain number is ${esc(S.settings.unit)}. You can also type 500 ml, 33 cl, 1 L, 16 oz or 2 cups.
+        ${m.alc ? "Alcohol doesn't count" : 'It counts'} toward your water.</p>
+      <label class="check" for="mn-alc"><input type="checkbox" id="mn-alc" data-act="manualAlc"${m.alc ? ' checked' : ''}> Alcohol</label>
+      ${m.alc ? `<label class="fld" for="mn-abv"><span>Strength</span><span class="in"><input id="mn-abv" data-mf="abv" inputmode="decimal" autocomplete="off" ` +
+        `value="${esc(m.abv || '')}" aria-describedby="mn-abvnote"><span class="u">% ABV</span></span></label>
+      <p class="note" id="mn-abvnote">The % on the label, like 5 or 7.5. Standard drinks are worked out from it (14 g of alcohol each).</p>` : ''}` : ''}`}
       ${dayChips(R)}${m.drink && !R.sb ? '' : `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
         `<button type="button" class="chip" data-act="manualMeal" data-v="${k}" aria-pressed="${R.meal === k}" ` +
         `id="mm-${k}">${l}</button>`).join('')}</div>`}
@@ -2746,7 +2768,7 @@ function waterSheet(R){
   return `${head('Add water')}
     <label class="fld" for="wo-amt"><span>How much?</span><span class="in"><input id="wo-amt" data-bind="amt" inputmode="decimal" ` +
       `autocomplete="off" value="${esc(R.amt)}" data-autofocus aria-describedby="wo-note"><span class="u">${esc(S.settings.unit)}</span></span></label>
-    <p class="note" id="wo-note">A plain number is ${esc(S.settings.unit)}. You can also type 500 ml, 1 L, 16 oz or 2 cups.</p>
+    <p class="note" id="wo-note">A plain number is ${esc(S.settings.unit)}. You can also type 500 ml, 33 cl, 1 L, 16 oz or 2 cups.</p>
     ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
     <button type="button" class="primary" data-act="addWaterOther" id="wo-add">Add water</button>`;
 }
@@ -2947,6 +2969,7 @@ Suggest 4 snacks that fit what's left and suit the time of day. Put foods this p
 // reading a new photo or description (quick snap off, or labels)
 // ===================================================================
 async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces }){
+  const fresh = !date;
   date = date || S.date;
   const url = blob ? URL.createObjectURL(blob) : null;
   // "Move it to the queue" on a slow read: the photo or words, day, time and meal go to the saved reads, which keep trying in the background
@@ -2968,7 +2991,7 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces 
       const r = await readLabel({ blob, caption, signal: readCtl.signal });
       if (url) URL.revokeObjectURL(url);
       stopTicker(); readCtl = null;
-      openSheet({
+      openSheet((fresh ? lateStart : R => R)({
         kind: 'label',
         date,
         t,
@@ -2982,7 +3005,7 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces 
         meal: meal || mealFor(new Date()),
         caption,
         deleted: true
-      });
+      }));
     } else {
       const r = await readMeal({ blob, text, caption, signal: readCtl.signal });
       if (url) URL.revokeObjectURL(url);
@@ -3037,12 +3060,15 @@ async function onPhoto(file, mode){
   const caption = S.caption.trim();
   S.caption = ''; const ci = $('#caption'); if (ci){ ci.value = ''; if (document.activeElement === ci) ci.blur(); }
   if (S.sheet && S.sheet.kind !== 'coach') closeSheet();
+  const R = lateStart({}), at = R.late ? { date: R.date, meal: R.meal, t: entryTime(R.date, R.meal) } : {};
   if (!S.apiKey || navigator.onLine === false || (S.settings.quick && mode !== 'label')){
-    await queueRead({ kind: 'photo', mode, blob, caption });
-    toast(!S.apiKey ? 'Saved. Add your API key in Settings to read it.' : navigator.onLine === false ? "Saved. It'll be read when you're back online." : 'Added. Reading it now…');
+    await queueRead({ kind: 'photo', mode, blob, caption, ...at });
+    toast((!S.apiKey ? 'Saved. Add your API key in Settings to read it.' : navigator.onLine === false ? "Saved. It'll be read when you're back online." :
+      'Added. Reading it now…') + (R.late ? ` Put on yesterday as a snack at ${timeLabel(at.t)}.` : ''));
     return;
   }
-  readNow({ blob, caption, mode });
+  readNow(mode === 'label' ? { blob, caption, mode } : { blob, caption, mode, ...at });
+  if (R.late && mode !== 'label') toast(`Put on yesterday as a snack at ${timeLabel(at.t)}. You can change it before saving.`);
 }
 // a photo you snap or pick: say what it is and how much you ate before it's read
 const AMOUNTS = [['all', 'All of it', 'Ate all of it'], ['most', '¾', 'Ate about three quarters of it'], ['half', '½', 'Ate about half of it'], ['quarter', '¼', 'Ate about a quarter of it']];
@@ -3921,10 +3947,11 @@ document.addEventListener('click', ev => {
     case 'manualMeal': R.meal = b.dataset.v; R.mealSet = true; renderSheet(); break;
     case 'lateDay':
       R.date = b.dataset.v;
-      if (!R.mealSet) R.meal = R.date === todayKey() ? mealFor(new Date()) : 'dinner';
+      if (!R.mealSet) R.meal = R.date === todayKey() ? mealFor(new Date()) : 'snack';
       if (R.kind === 'photo' && !R.timeSet) R.time = mealClock(R.date, R.meal);
       renderSheet(); break;
     case 'manualDrink': R.manual.drink = !R.manual.drink; renderSheet(); break;
+    case 'manualAlc': R.manual.alc = !R.manual.alc; renderSheet(); break;
     case 'readText': {
       const text = (R.text || '').trim();
       if (!text){ R.error = 'Type what you ate or drank first.'; renderSheet(); break; }
@@ -3943,16 +3970,24 @@ document.addEventListener('click', ev => {
       const badK = NUTR.find(k => isNaN(n(k)));
       if (badK){ R.error = nutrCheck(badK, m[badK]).err; renderSheet(); break; }
       const drink = !R.sb && !!m.drink;
-      let ml = 0;
+      let ml = 0, abv = 0;
       if (drink){
         const a = amountIn(m.amt, 'vol', S.settings.unit);
         if (!String(m.amt || '').trim() || isNaN(a.n) || !(a.n > 0)){ R.error = String(m.amt || '').trim() && a.err ? a.err : 'How much is the drink? Like 12 oz or 350 ml.'; renderSheet(); break; }
         if (tinyMl(m.amt, a.n)){ R.error = tinyMl(m.amt, a.n); renderSheet(); break; }
         if (a.n > LIMITS.drinkMl.max){ R.error = tooMuchMl(); renderSheet(); break; }
         ml = Math.round(a.n);
+        if (m.alc){
+          const L = LIMITS.abv, v = amountIn(String(m.abv || '').replace('%', ''), 'num');
+          if (!String(m.abv || '').trim() || isNaN(v.n) || v.n < L.min || v.n > L.max){
+            R.error = `What's the strength? A % between ${L.min} and ${L.max}, like 5 or 7.5.`; renderSheet(); break;
+          }
+          abv = v.n;
+        }
       } else if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ R.error = 'Enter at least the calories.'; renderSheet(); break; }
       const it = { name: m.name.trim().slice(0, 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : drink ? waterText(ml) : '', kind: drink ? 'drink' : 'food', ml };
       if (drink) it.dtype = 'other';
+      if (abv){ it.alcohol = true; it.std = Math.round(ml * abv / 100 * 0.789 / 14 * 100) / 100; }
       for (const k of NUTR) it[k] = n(k);
       const big = overLimit(it, NUTR), sig = JSON.stringify(NUTR.map(k => it[k]));
       if (big && R.bigOk !== sig){ R.bigOk = sig; R.error = `That's a lot — ${limText(big.k, big.v)}? Tap Add again to log it.`; renderSheet(); break; }
@@ -4116,7 +4151,7 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'servings': R.servings = +b.dataset.v; R.custom = ''; renderSheet(); break;
-    case 'labelMeal': R.meal = b.dataset.v; renderSheet(); break;
+    case 'labelMeal': R.meal = b.dataset.v; R.mealSet = true; renderSheet(); break;
     case 'saveLabel': {
       const custom = String(R.custom || '').trim(), r = custom ? amountIn(custom, 'count') : { n: 0 }, typed = r.n;
       if (custom && !(typed > 0)){ R.error = r.err || 'Servings should be a number above 0, like 1.5 or 1/2.'; renderSheet(); break; }
@@ -4133,7 +4168,7 @@ document.addEventListener('click', ev => {
         reviewed: true
       });
       if (e.type === 'meal') e.meal = R.meal;
-      if (R.t) e.t = R.t;
+      if (R.t) e.t = R.t; else if (R.late) e.t = entryTime(R.date, e.meal);
       closeSheet(); addEntry(R.date, e); break;
     }
 
@@ -4427,6 +4462,9 @@ document.addEventListener('focusout', () => {
     if (S.viewStale && !(a && $('#view').contains(a) && a.matches('input:not([type=checkbox]), textarea, select'))) render();
   }, 400);
 });
+document.addEventListener('scroll', ev => { if (ev.target.classList && ev.target.classList.contains('scroll')) scrollHints(); }, true);
+window.addEventListener('resize', scrollHints);
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(scrollHints);
 document.addEventListener('toggle', ev => { if (ev.target.id === 'helper') S.helperOpen = ev.target.open; }, true);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') return;

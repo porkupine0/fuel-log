@@ -1,5 +1,5 @@
-// Day, time and meal agree: after midnight the photo, describe and numbers sheets offer Yesterday (a late dinner goes on last night,
-// at dinner time); "Check it over" on an earlier day moves the time with the meal; one tap and Recent on an earlier day use that meal's
+// Day, time and meal agree: after midnight the photo, describe and numbers sheets offer Yesterday (starting on a snack at 11:59 PM;
+// a late dinner, one tap, goes on last night at dinner time); "Check it over" on an earlier day moves the time with the meal; one tap and Recent on an earlier day use that meal's
 // usual time; a pasted Supper Board meal kept with "Not now" survives a reload; the Workout card starts off for a new install only.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/days.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
@@ -81,10 +81,10 @@ const entry = (id, title, date, h, m, meal, kcal) => ({ id, t: new Date(...date.
       const { ctx, pg } = await open(LATE);
       await pg.click('#describe'); await pg.waitForSelector('#mn-name');
       ok(await pg.locator('#ld-yday').count() === 1 && await pg.locator('#ld-today').count() === 1, 'Today and Yesterday chips are there');
-      ok(await pressed(pg, '#ld-yday') && await pressed(pg, '#mm-dinner'), 'Yesterday and Dinner are picked to start');
+      ok(await pressed(pg, '#ld-yday') && await pressed(pg, '#mm-snack'), 'Yesterday and Snack are picked to start');
       ok(/Add to yesterday/.test(await pg.textContent('#mn-add')), `the button says "Add to yesterday" (${(await pg.textContent('#mn-add')).trim()})`);
       ok(await pg.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth), 'no sideways scroll at 390 px');
-      await pg.fill('#mn-name', 'Late pasta'); await pg.fill('#mn-kcal', '700'); await pg.click('#mn-add'); await gone(pg); await pg.waitForTimeout(300);
+      await pg.click('#mm-dinner'); await pg.fill('#mn-name', 'Late pasta'); await pg.fill('#mn-kcal', '700'); await pg.click('#mn-add'); await gone(pg); await pg.waitForTimeout(300);
       let e = (await dbEntries(pg)).find(x => x.title === 'Late pasta');
       ok(e && e.day === D15 && e.meal === 'dinner' && hm(e.t) === '18:30', `it's last night's dinner at 6:30 PM (${e && e.day} ${e && e.meal} ${e && hm(e.t)})`);
       await pg.click('#describe'); await pg.waitForSelector('#mn-name'); await pg.click('#ld-today');
@@ -106,7 +106,8 @@ const entry = (id, title, date, h, m, meal, kcal) => ({ id, t: new Date(...date.
     await section('12:35 AM: describing it with Claude offers Yesterday too, and "Check it over" opens on last night at 6:30 PM (A)', async () => {
       const { ctx, pg } = await open(LATE, { key: true });
       await pg.click('#describe'); await pg.waitForSelector('#ds-text');
-      ok(await pressed(pg, '#ld-yday') && await pressed(pg, '#mm-dinner'), 'Yesterday and Dinner are picked to start');
+      ok(await pressed(pg, '#ld-yday') && await pressed(pg, '#mm-snack'), 'Yesterday and Snack are picked to start');
+      await pg.click('#mm-dinner');
       await pg.fill('#ds-text', 'a bowl of chili'); await pg.click('#ds-read'); await pg.waitForSelector('#saveEdit');
       ok(await pg.inputValue('#ed-date') === D15 && await pg.inputValue('#ed-time') === '18:30' && await pressed(pg, '#ml-dinner'),
         `opens on ${await pg.inputValue('#ed-date')} at ${await pg.inputValue('#ed-time')}, Dinner`);
@@ -115,7 +116,7 @@ const entry = (id, title, date, h, m, meal, kcal) => ({ id, t: new Date(...date.
       ok(e && e.day === D15 && e.meal === 'dinner' && hm(e.t) === '18:30', `saved on last night at 6:30 PM (${e && e.day} ${e && hm(e.t)})`);
       await ctx.close();
       const q = await open(LATE, { key: true, settings: { quick: true } });
-      await q.pg.click('#describe'); await q.pg.waitForSelector('#ds-text'); await q.pg.fill('#ds-text', 'a bowl of chili'); await q.pg.click('#ds-read');
+      await q.pg.click('#describe'); await q.pg.waitForSelector('#ds-text'); await q.pg.click('#mm-dinner'); await q.pg.fill('#ds-text', 'a bowl of chili'); await q.pg.click('#ds-read');
       await q.pg.waitForTimeout(800);
       e = (await dbEntries(q.pg))[0];
       ok(e && e.day === D15 && e.meal === 'dinner' && hm(e.t) === '18:30', `quick add: read in the background, on last night at 6:30 PM (${e && e.day} ${e && e.meal} ${e && hm(e.t)})`);
@@ -125,12 +126,14 @@ const entry = (id, title, date, h, m, meal, kcal) => ({ id, t: new Date(...date.
     await section('12:35 AM: the photo sheet offers Yesterday, and the time follows the day (A)', async () => {
       const { ctx, pg } = await open(LATE);
       await pg.setInputFiles('#lib', { name: 'p.png', mimeType: 'image/png', buffer: PNG }); await pg.waitForSelector('#ph-add');
-      ok(await pressed(pg, '#ld-yday') && await pressed(pg, '#pm-dinner') && await pg.inputValue('#ph-time') === '18:30',
-        `Yesterday, Dinner, 6:30 PM to start (${await pg.inputValue('#ph-time')})`);
+      ok(await pressed(pg, '#ld-yday') && await pressed(pg, '#pm-snack') && await pg.inputValue('#ph-time') === '23:59',
+        `Yesterday, Snack, 11:59 PM to start (${await pg.inputValue('#ph-time')})`);
       await pg.click('#ld-today');
       ok(await pressed(pg, '#pm-snack') && await pg.inputValue('#ph-time') === '00:35', `Today: Snack at 12:35 AM (${await pg.inputValue('#ph-time')})`);
       await pg.click('#ld-yday');
-      ok(await pg.inputValue('#ph-time') === '18:30', 'back to Yesterday: 6:30 PM');
+      ok(await pg.inputValue('#ph-time') === '23:59', 'back to Yesterday: 11:59 PM');
+      await pg.click('#pm-dinner');
+      ok(await pg.inputValue('#ph-time') === '18:30', 'Dinner is one tap away, at 6:30 PM');
       ok(/Add to yesterday/.test(await pg.textContent('#ph-add')), 'the button says "Add to yesterday"');
       await pg.click('#ph-add'); await gone(pg); await pg.waitForTimeout(400);
       const e = (await dbEntries(pg))[0];
