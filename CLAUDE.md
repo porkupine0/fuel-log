@@ -1,5 +1,5 @@
 # Fuel Log
-Phone-first food log PWA. One file, index.html (~4,400 lines, none over 200 characters). Never read it whole: grep -n the function, then read ~40 lines (cut -c1-300 for long lines).
+Phone-first food log PWA. One file, index.html (~4,900 lines, none over 200 characters). Never read it whole: grep -n the function, then read ~40 lines (cut -c1-300 for long lines).
 README.md says what the app does. docs/NIGHTLY.md is the improvement loop's roadmap and score log. docs/review-rubric.md is the fixed scoring rubric. docs/fuel-log-handoff.md is the contract with the Supper Board meal planner (porkupine0/meal-planner).
 
 ## Commands
