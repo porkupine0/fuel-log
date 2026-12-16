@@ -92,8 +92,13 @@ async function mockClaude(page, getReply){
       await page.click('[data-act="water"]');
       await page.waitForTimeout(300);
       let d = await K.dbDays();
-      ok(d['2026-12-17'] && d['2026-12-17'].entries.length === 1 && !d['2026-12-16'], 'water tapped at 12:00 AM (before the timer ticks) lands on the new day, December 17');
+      const w0 = d['2026-12-16'] && d['2026-12-16'].entries[0], hhm = t => ny(t).toISOString().slice(11, 16);
+      ok(w0 && !d['2026-12-17'] && hhm(w0.t) === '23:59' && await K.toastHas(/to yesterday at 11:59 PM/),
+        'water tapped at 12:00 AM (before the timer ticks) goes on yesterday at 11:59 PM, the after-midnight rule for the new day');
       ok(/December 17/.test(await K.dayHead()), 'and the screen moved to December 17');
+      await page.click('#toast-more'); await page.waitForTimeout(300);
+      d = await K.dbDays();
+      ok(d['2026-12-17'] && d['2026-12-17'].entries.length === 1 && !(d['2026-12-16'] || { entries: [] }).entries.length, 'Today on the toast moves it to December 17');
       await page.click('#prevDay');
       await page.clock.setSystemTime(at('2026-12-18T00:00:10'));
       await page.clock.fastForward('01:05');
@@ -102,11 +107,14 @@ async function mockClaude(page, getReply){
       await page.click('#goToday');
       ok(/December 18/.test(await K.dayHead()), 'Today button goes to December 18');
 
-      console.log('Caffeine between bedtime and 4 AM counts as after the cutoff (#9)');
+      console.log('Caffeine between bedtime and 4 AM counts as after the cutoff (#9), on the night it belongs to');
       await page.clock.setSystemTime(at('2026-12-18T00:30:00'));
       await page.click('#drinksBtn'); await page.click('.drinkbtn:has-text("Coffee, black")');
       ok(await K.toastHas(/after your 2:30 PM caffeine cutoff/), 'coffee at 12:30 AM: "It\'s after your 2:30 PM caffeine cutoff"');
-      ok(/after your 2:30 PM cutoff/.test(await page.evaluate(() => document.body.innerText)), 'the day shows "Last at 12:30 AM, after your 2:30 PM cutoff"');
+      ok(!/after your 2:30 PM cutoff/.test(await page.textContent('#view')), 'it went on yesterday at 11:59 PM, so the new day has no "after your cutoff"');
+      await page.click('#prevDay'); await page.waitForTimeout(200);
+      ok(/after your 2:30 PM cutoff/.test(await page.textContent('#view')), 'yesterday shows "Last at 11:59 PM, after your 2:30 PM cutoff"');
+      await page.click('#goToday');
       await page.clock.setSystemTime(at('2026-12-18T04:10:00'));
       await page.click('#drinksBtn'); await page.click('.drinkbtn:has-text("Tea")');
       ok(await K.toastHas(/^Added Tea\s*Undo$/), 'tea at 4:10 AM: no cutoff warning');

@@ -161,6 +161,7 @@ const sbText = p => `Supper Board → Fuel Log: 1 serving of ${p.name} (${p.meal
       console.log('Water: "Remove last" has Undo');
       const { page, errors } = await newPage();
       await page.click('[data-act="water"]'); await settle(page);
+      if (await page.locator('#toast-more').count()){ await page.click('#toast-more'); await settle(page); } // before 4 AM it went on yesterday
       const before = await stored(page);
       ok(before.length === 1 && before[0].type === 'water', 'one water entry');
       await page.click('#undoWater'); await settle(page);

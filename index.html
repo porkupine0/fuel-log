@@ -818,7 +818,7 @@ const DEFAULT_SETTINGS = {
 const S = {
   tab: 'today', date: todayKey(), today: todayKey(), // today: the day it was when we last looked (see rollDay)
   days: new Map(), settings: clone(DEFAULT_SETTINGS), saved: [], foods: {}, meta: {}, queue: [], apiKey: '',
-  caption: '', sheet: null, undo: null, viewStale: false, storeOK: true, keyStatus: '',
+  caption: '', sheet: null, undo: null, toastMore: null, persisted: null, viewStale: false, storeOK: true, keyStatus: '',
   statMode: 'week', statDate: todayKey(), q: '', histShown: 60, confirmDrop: null, calOffer: null,
   sbImported: [], sbQ: [], // Supper Board: ids already logged (last 500), and payloads waiting for review
   inboxOn: false, // signed in to the Supper Board inbox on this phone (loads Firebase at start); never in backups
@@ -1332,7 +1332,8 @@ function dayTotals(date){
     const x = sumItems(e.items);
     for (const k of Object.keys(x)) t[k] += x[k];
     if (e.type !== 'water') t.n++;
-    if (x.caffeine > 0){ t.lastCaf = Math.max(t.lastCaf, e.t); if (afterCutoff(e.t)) t.lateCaf = true; }
+    // midnight to 4 AM is the night before, so an entry then never flags its own (new) day as caffeine after the cutoff
+    if (x.caffeine > 0){ t.lastCaf = Math.max(t.lastCaf, e.t); if (afterCutoff(e.t) && new Date(e.t).getHours() >= 4) t.lateCaf = true; }
   }
   t.logged = t.n > 0 || t.water > 0;
   return t;
@@ -1870,6 +1871,26 @@ function addEntry(date, e, quiet){
   render();
   return e;
 }
+// before 4 AM on Today, what you log in one tap (water, drinks, One tap, Recent, copies, the coach's picks) is usually last night's: like a
+// quick snap it goes on yesterday as a snack at 11:59 PM, and the toast says so, with Today and Undo
+const lateTap = date => date === todayKey() && new Date().getHours() < 4;
+function addTap(date, e){
+  if (S.readOnly || !lateTap(date)) return addEntry(date, e);
+  const day = shiftKey(date, -1);
+  if (e.type === 'meal') e.meal = 'snack';
+  e.t = entryTime(day, e.meal);
+  addEntry(day, e, true);
+  toast(`Added ${e.title} to yesterday at ${timeLabel(e.t)}${cafNote(e)}`, () => removeEntry(e.id), ['Today', () => moveToToday(e.id)]);
+  return e;
+}
+// a late-night one-tap entry that was meant for today: it moves to today at the time it was logged
+function moveToToday(id){
+  const f = findEntry(id); if (!f) return;
+  const prev = f.e, from = f.date, next = { ...prev, t: Date.now() };
+  if (next.type === 'meal') next.meal = mealFor(new Date(next.t));
+  putEntry(id, next, todayKey());
+  toast(`Moved ${prev.title} to today`, () => { if (findEntry(id)) putEntry(id, prev, from); });
+}
 // One tap, Recent, Repeat, copies and the coach's picks log in one tap, so they get the one check on logged amounts here: over a max
 // it's refused; over a warn level the first tap asks and a second tap of the same button within 10 seconds logs it. True when it can be logged.
 let tapAsk = null;
@@ -1927,12 +1948,12 @@ function makeEntry(date, type, items, extra){
 }
 function addWater(ml){
   const date = S.date;
-  addEntry(date, makeEntry(date, 'water', [{ name: 'Water', portion: waterText(ml), kind: 'water', dtype: 'water', ml, kcal: 0 }], { title: 'Water', src: 'quick', exact: true, reviewed: true }));
+  addTap(date, makeEntry(date, 'water', [{ name: 'Water', portion: waterText(ml), kind: 'water', dtype: 'water', ml, kcal: 0 }], { title: 'Water', src: 'quick', exact: true, reviewed: true }));
 }
 function addDrink(d){
   const date = S.date, it = { name: d.name, portion: d.portion, kind: 'drink', dtype: d.dtype, ml: d.ml, alcohol: !!d.alcohol, std: d.std || 0 };
   for (const k of NUTR) it[k] = d[k] || 0;
-  addEntry(date, makeEntry(date, 'drink', [it], { title: d.name, src: 'quick', exact: false, reviewed: true }));
+  addTap(date, makeEntry(date, 'drink', [it], { title: d.name, src: 'quick', exact: false, reviewed: true }));
 }
 // on Today it's now, by the clock; on an earlier day it keeps its meal (else the clock's) at that meal's usual time
 function copyEntryTo(date, src, meal){
@@ -2147,7 +2168,7 @@ function queueBanner(date){
 }
 function quickAdd(date){
   const isToday = date === todayKey(), rows = [];
-  if (isToday){
+  if (isToday && !lateTap(date)){
     const slot = mealFor(new Date()), y = shiftKey(date, -1);
     const has = entriesOf(date).some(e => e.type === 'meal' && e.meal === slot && !e.status);
     const yes = entriesOf(y).filter(e => e.type === 'meal' && e.meal === slot && !e.status && e.items.length);
@@ -2706,6 +2727,8 @@ function backupPanel(){
   const last = S.meta.lastBackup ? new Date(S.meta.lastBackup).toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' }) : '';
   return `<section class="card" id="backupCard"><h2>Backup &amp; move</h2>
     <p class="note">${last ? `Last backup: ${esc(last)}.` : 'No backup yet.'} Your log is only on this phone${isIOS ? (standalone() ? ', in this Home Screen app' : ', in Safari') : ''}.</p>
+    ${S.persisted == null ? '' : `<p class="note" id="keepNote">${S.persisted ? '<b>Stored to keep.</b> The phone won’t clear your log to free up space.' :
+      '<b>The phone may clear your log if space runs low.</b> Save a backup now and then.'}</p>`}
     <div class="row2"><button type="button" class="btn" data-act="backup" id="backupFile"${S.days.size ? '' :
       ' disabled'}>Save backup file</button><label class="btn" for="restorefile" id="restoreBtn" role="button" tabindex="0" ` +
       `data-file="restorefile">Restore from file</label></div>
@@ -2720,6 +2743,17 @@ function backupPanel(){
       `id="pasteRestore">Restore</button>` : ''}
     <p class="note">Restoring adds back any days and entries this phone doesn't have and leaves the rest alone.</p>
   </section>`;
+}
+// asks the browser on every start to keep the log when space runs low, until it says it will (most browsers answer without a prompt).
+// S.persisted: true kept, false may be cleared, null unknown. Old saved state's meta.persistAsked is left as it was and no longer read.
+async function keepStorage(){
+  const st = navigator.storage;
+  if (!st || !(st.persisted || st.persist)) return;
+  let kept = null;
+  try { kept = st.persisted ? await st.persisted() : null; } catch (e){}
+  try { if (kept !== true && st.persist) kept = await st.persist(); } catch (e){}
+  if (typeof kept !== 'boolean' || kept === S.persisted) return;
+  S.persisted = kept; render();
 }
 function backupDue(){
   const logged = [...S.days.values()].filter(d => d.entries.length).length;
@@ -3745,14 +3779,16 @@ function calOfferView(){
 // ===================================================================
 // toast
 // ===================================================================
-function toast(msg, undo){
+// more: an optional second button, [label, fn] (e.g. ['Today', move it to today])
+function toast(msg, undo, more){
   const el = $('#toast');
-  el.innerHTML = `<span>${esc(msg)}</span>${undo ? '<button type="button" data-act="undo" id="toast-undo">Undo</button>' : ''}`;
-  el.hidden = false; S.undo = undo || null;
+  el.innerHTML = `<span>${esc(msg)}</span>${more ? `<button type="button" data-act="toastMore" id="toast-more">${esc(more[0])}</button>` : ''}${undo ?
+    '<button type="button" data-act="undo" id="toast-undo">Undo</button>' : ''}`;
+  el.hidden = false; S.undo = undo || null; S.toastMore = more ? more[1] : null;
   const sp = el.firstElementChild, lh = parseFloat(getComputedStyle(sp).lineHeight) || parseFloat(getComputedStyle(sp).fontSize) * 1.3;
   el.classList.toggle('multi', sp.getBoundingClientRect().height > lh * 1.5);
   document.documentElement.style.setProperty('--toast-h', Math.ceil(el.getBoundingClientRect().height) + 'px');
-  toastArm(toastMs(msg, undo));
+  toastArm(toastMs(msg, undo || more));
 }
 // a request the Content-Security-Policy blocked: logged every time, shown once per directive a session
 const cspSeen = new Set();
@@ -3770,7 +3806,7 @@ function toastMs(msg, undo){
 }
 function toastHide(){
   clearTimeout(toastT);
-  $('#toast').hidden = true; S.undo = null;
+  $('#toast').hidden = true; S.undo = null; S.toastMore = null;
   document.documentElement.style.removeProperty('--toast-h');
 }
 // a toast under the pointer (on a phone, never) or holding keyboard focus stays up until it is let go
@@ -3857,11 +3893,11 @@ function sbDescribeText(p, n){
 // Returns { queued, dups, bad, update, names }. Opens the review sheet when nothing else is open; otherwise a banner on Today waits.
 // opts.open === false: never open the sheet, only the banner (the inbox uses it for meals you already put off).
 function queueSupperBoard(payloads, source, opts){
-  const out = { queued: 0, dups: 0, bad: 0, update: 0, dupNames: [] }, fresh = [], again = [];
+  const out = { queued: 0, dups: 0, bad: 0, update: 0, dupNames: [], badNames: [], updateNames: [] }, fresh = [], again = [];
   for (let raw of payloads || []){
-    if (typeof raw === 'string'){ try { raw = JSON.parse(raw); } catch (e){ out.bad++; continue; } }
+    if (typeof raw === 'string'){ try { raw = JSON.parse(raw); } catch (e){ out.bad++; out.badNames.push(''); continue; } }
     const r = sbValidate(raw);
-    if (r.error){ if (r.error === 'version') out.update++; else out.bad++; continue; }
+    if (r.error){ if (r.error === 'version'){ out.update++; out.updateNames.push(sbName(raw)); } else { out.bad++; out.badNames.push(sbName(raw)); } continue; }
     const waiting = S.sbQ.some(q => q.p.id === r.p.id) || fresh.some(q => q.p.id === r.p.id) || (S.sheet && S.sheet.p && S.sheet.p.id === r.p.id);
     // pasting a meal that is already waiting (e.g. after the banner's "Not now") puts it first and reviews it, instead of calling it a duplicate
     const wi = S.sbQ.findIndex(q => q.p.id === r.p.id);
@@ -3881,10 +3917,18 @@ function queueSupperBoard(payloads, source, opts){
   if (out.queued){ if ((!opts || opts.open !== false) && (!S.sheet || S.sheet.kind === 'sbPaste')) sbReview(); else render(); }
   return out;
 }
+// a meal that wasn't added is named by its title when it has one, else "one meal"
+const sbName = raw => raw && typeof raw === 'object' && typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+function sbNames(names){
+  const named = names.filter(Boolean), k = names.length - named.length, shown = named.slice(0, 3).map(n => `“${n}”`);
+  const rest = named.length - shown.length + k;
+  if (rest) shown.push(!named.length ? (k === 1 ? 'one meal' : `${k} meals`) : `${rest} more`);
+  return shown.length > 1 ? `${shown.slice(0, -1).join(', ')} and ${shown[shown.length - 1]}` : shown[0] || 'one meal';
+}
 function sbMessage(r){
-  const m = [];
-  if (r.update) m.push('Update Fuel Log to read this.');
-  if (r.bad) m.push(r.bad === 1 ? "Couldn't read that one. Copy it again from Supper Board." : `Couldn't read ${r.bad} of them. Copy them again from Supper Board.`);
+  const m = [], them = n => n === 1 ? 'it' : 'them';
+  if (r.update) m.push(`Not added: ${sbNames(r.updateNames || [])}. Update Fuel Log to read this.`);
+  if (r.bad) m.push(`Couldn't read ${sbNames(r.badNames || [])}. Copy ${them(r.bad)} again from Supper Board.`);
   if (r.dups) m.push(r.dups === 1 ? 'Already logged.' : `${r.dups} already logged.`);
   if (r.deleted) m.push(`${r.deleted === r.dups ? (r.dups === 1 ? 'It was' : 'They were') : r.deleted === 1 ? 'One was' : `${r.deleted} were`} ` +
     'deleted from your log since. To log it again, tap Send to Fuel Log in Supper Board again.');
@@ -4146,8 +4190,8 @@ async function ibRead(manual){
     for (const x of [...fresh, ...later]) ibShown.add(x.id.trim());
     if (bad.length){
       const r = queueSupperBoard(bad, 'inbox');
-      toast(r.update ? 'A meal from Supper Board needs a newer Fuel Log. Update Fuel Log to read it.' :
-        "A meal from Supper Board couldn't be read. Send it again from Supper Board.");
+      toast([r.update ? `Not added from Supper Board: ${sbNames(r.updateNames)}. Update Fuel Log to read this.` : '',
+        r.bad ? `Couldn't read ${sbNames(r.badNames)} from Supper Board. Send ${r.bad === 1 ? 'it' : 'them'} again from Supper Board.` : ''].filter(Boolean).join(' '));
     }
     else if (manual && !a.queued && !b.queued) toast('Nothing new from Supper Board.');
   } catch (e){
@@ -4361,10 +4405,11 @@ document.addEventListener('click', ev => {
     }
     case 'addSaved': {
       const m = S.saved.find(x => x.id === b.dataset.id); if (!m || !tapCheck(m.items, 'sv' + m.id)) break;
-      const from = m.from && findEntry(m.from), e = copyEntryTo(S.date, { ...m, meal: from ? from.e.meal : '', src: 'saved' }); e.src = 'saved'; addEntry(S.date, e); break;
+      const from = m.from && findEntry(m.from), e = copyEntryTo(S.date, { ...m, meal: from ? from.e.meal : '', src: 'saved' }); e.src = 'saved'; addTap(S.date, e); break;
     }
-    case 'addRecent': { const f = findEntry(b.dataset.id); if (f && tapCheck(f.e.items, 'rc' + f.e.id)) addEntry(S.date, copyEntryTo(S.date, f.e)); break; }
+    case 'addRecent': { const f = findEntry(b.dataset.id); if (f && tapCheck(f.e.items, 'rc' + f.e.id)) addTap(S.date, copyEntryTo(S.date, f.e)); break; }
     case 'repeat': {
+      if (lateTap(S.date)){ render(); break; } // not offered before 4 AM, when yesterday's meal is still tonight's
       const slot = b.dataset.v, y = shiftKey(S.date, -1), list = entriesOf(y).filter(e => e.type === 'meal' && e.meal === slot && !e.status && e.items.length);
       if (!tapCheck(list.flatMap(e => e.items), 'rp' + slot)) break;
       const added = list.map(e => { const c = copyEntryTo(S.date, e, slot); dayOf(S.date).entries.push(c); return c; });
@@ -4471,7 +4516,7 @@ document.addEventListener('click', ev => {
       const e = makeEntry(S.date, typeOf(items), items, { title: res.title, desc: res.desc, src: 'photo', exact: false, reviewed: true });
       if (e.type === 'meal') e.meal = mealFor(new Date(e.t));
       if (R.resMode === 'fit' || R.resMode === 'howmuch') e.src = R.photos.length ? 'photo' : 'text';
-      closeSheet(); addEntry(S.date, e); break;
+      closeSheet(); addTap(S.date, e); break;
     }
     case 'coachPick': {
       const p = R.result.picks[i]; if (!p || !tapCheck([p], 'pick' + i)) break;
@@ -4492,7 +4537,7 @@ document.addEventListener('click', ev => {
         exact: false,
         reviewed: true
       });
-      closeSheet(); addEntry(S.date, e); break;
+      closeSheet(); addTap(S.date, e); break;
     }
     case 'coachSnack': {
       const p = R.result.ideas[i]; if (!p) break;
@@ -4500,7 +4545,7 @@ document.addEventListener('click', ev => {
       if (!tapCheck(items, 'snack' + i)) break;
       const e = makeEntry(S.date, typeOf(items), items, { title: p.name.slice(0, 40), desc: p.why || '', src: p.items ? 'recent' : 'text', exact: false, reviewed: true });
       if (e.type === 'meal') e.meal = 'snack';
-      closeSheet(); addEntry(S.date, e); break;
+      closeSheet(); addTap(S.date, e); break;
     }
     case 'tryQueue': S.queue.forEach(q => { if (q.error && retryable(q.error)) q.error = null; }); processQueue(); render(); break;
     case 'open': openExistingEdit(b.dataset.id); break;
@@ -4612,9 +4657,9 @@ document.addEventListener('click', ev => {
     case 'keepEntry': { const f = findEntry(R.entryId); if (f && keepAsSaved(f.e)){ toast(`${f.e.title} is now a one-tap meal`); renderSheet(); } break; }
     case 'copyToday': {
       const f = findEntry(R.entryId);
-      if (f && tapCheck(f.e.items, 'cp' + f.e.id)){ closeSheet(); const c = copyEntryTo(todayKey(), f.e); S.date = todayKey(); addEntry(todayKey(), c); } break;
+      if (f && tapCheck(f.e.items, 'cp' + f.e.id)){ closeSheet(); const c = copyEntryTo(todayKey(), f.e); S.date = todayKey(); addTap(todayKey(), c); } break;
     }
-    case 'copyAgain': { const f = findEntry(R.entryId); if (f && tapCheck(f.e.items, 'ca' + f.e.id)){ closeSheet(); addEntry(f.date, copyEntryTo(f.date, f.e, f.e.meal)); } break; }
+    case 'copyAgain': { const f = findEntry(R.entryId); if (f && tapCheck(f.e.items, 'ca' + f.e.id)){ closeSheet(); addTap(f.date, copyEntryTo(f.date, f.e, f.e.meal)); } break; }
     case 'delEntry': {
       if (!R.confirmDel){ R.confirmDel = true; renderSheet(); break; }
       const f = findEntry(R.entryId); closeSheet();
@@ -4835,6 +4880,7 @@ document.addEventListener('click', ev => {
     case 'sbDiscard': { const it = S.sbQ.shift(); if (it) onSupperBoardDiscarded(it.p.id, it.source); sbNext(); toast('Discarded', it ? () => sbUndo(it) : null); break; }
     case 'pasteRestore': { const t = ($('#pasteBox') || {}).value || S.pasteText; restoreText(t).then(ok => { if (ok){ S.pasteOpen = false; S.pasteText = ''; render(); } }); break; }
     case 'undo': { const u = S.undo; toastHide(); if (u) u(); break; }
+    case 'toastMore': { const f = S.toastMore; toastHide(); if (f) f(); break; }
   }
 });
 document.addEventListener('input', ev => {
@@ -4972,7 +5018,7 @@ window.addEventListener('offline', () => render());
   const loaded = await loadLog(); // if it fails, render shows the read-only screen (no toast: the screen says what to do)
   stale.days.clear(); stale.kv.clear(); stale.queue = false; syncReady = loaded;
   render();
-  try { if (loaded && !S.meta.persistAsked && navigator.storage && navigator.storage.persist){ S.meta.persistAsked = true; saveMeta(); navigator.storage.persist(); } } catch (e){}
+  if (loaded) keepStorage();
   watchPage();
   if ('serviceWorker' in navigator && window.isSecureContext && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').then(watchVersion, () => {});
   if (loaded) setTimeout(processQueue, 800);
