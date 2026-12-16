@@ -204,7 +204,9 @@ const sbText = p => `Supper Board → Fuel Log: ${p.servingsEaten} servings of $
       ok(same(c.c, c.n), "Claude's biggest possible read is unchanged by restore's check: " + JSON.stringify(c.c));
       // Supper Board: 20 servings of the biggest per-serving numbers, add-on on
       await pg.click('#sbPaste'); await pg.waitForSelector('#sb-text'); await pg.fill('#sb-text', sbText(sbPayload({}))); await pg.click('#sb-read');
-      await pg.waitForSelector('#sb-name'); await pg.check('#sb-addon'); await pg.click('#sb-add'); await pg.waitForTimeout(300); await closeSheet(pg);
+      await pg.waitForSelector('#sb-name'); await pg.check('#sb-addon'); await pg.click('#sb-add'); await pg.waitForTimeout(200);
+      ok(/That's a lot — 140,000 cal\?/.test(await errText(pg)), 'it asks once first: ' + await errText(pg));
+      await pg.click('#sb-add'); await pg.waitForTimeout(300); await closeSheet(pg);
       const sb = (await dbEntries(pg)).find(e => e.title === 'Feast');
       ok(sb && sb.items[0].kcal === 140000 && sb.items[0].protein === 30000, 'Supper Board logs 140,000 cal and 30,000 g protein: ' + (sb && sb.items[0].kcal));
       // Settings

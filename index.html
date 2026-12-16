@@ -424,6 +424,7 @@ details.more[open] summary{margin-bottom:10px}
 .addrow{display:flex;gap:8px}
 .addrow input{flex:1;min-width:0;border:2px solid var(--line);border-radius:10px;padding:10px;background:var(--paper);color:var(--ink);font-size:.9412rem}
 .addrow button{flex:none}
+.multbox{align-items:flex-end;margin-top:.5rem}.multbox .fld{flex:1;min-width:0}.multbox button{min-height:2.75rem}
 .err{background:var(--warntint);color:var(--ink);border-left:4px solid var(--warn);padding:10px 12px;border-radius:8px;font-weight:600;font-size:.8235rem}
 .tot{display:flex;justify-content:space-between;align-items:baseline;gap:10px;flex-wrap:wrap;border-top:3px solid var(--ink);padding-top:8px}
 .tot b{font:900 1.2941rem/1 var(--display);font-stretch:82%}
@@ -604,15 +605,16 @@ function tinyMl(raw, ml){
   return S.settings.unit === 'ml' && parseAmountU(s).unit === null ? `That's ${s} ml, less than a sip. For liters, type ${s} L.` :
     "That's less than 10 ml. Check the amount.";
 }
-// Reads settings fields as amounts (empty = 0), each as [id, kind, name, key in LIMITS.target]. If one can't be read or is over its limit,
+// Reads settings fields as amounts (empty = 0), each as [id, kind, name, key in LIMITS.target]. If one can't be read or is outside its min..max,
 // says so and returns null so nothing is saved.
 function fieldAmounts(...fields){
   const out = [];
   for (const [id, kind, name, lim] of fields){
     const raw = String((document.querySelector(id) || {}).value || '').trim(), r = raw ? amountIn(raw, kind) : { n: 0 };
     if (isNaN(r.n)){ toast(r.err); return null; }
-    const max = lim && LIMITS.target[lim].max, u = { kcal: 'cal', g: 'g', mg: 'mg', h: 'hours' }[kind];
-    if (max != null && r.n > max){ toast(`${name} should be at most ${fmt(max)} ${u}.`); return null; }
+    const L = lim ? LIMITS.target[lim] : {}, u = { kcal: 'cal', g: 'g', mg: 'mg', h: 'hours' }[kind];
+    if (L.max != null && r.n > L.max){ toast(`${name} should be at most ${fmt(L.max)} ${u}.`); return null; }
+    if (L.min != null && r.n < L.min){ toast(`${name} should be at least ${fmt(L.min)} ${u}.${L.low ? ' ' + L.low : ''}`); return null; }
     out.push(r.n);
   }
   return out;
@@ -628,7 +630,7 @@ const MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinne
 const MEAL_NAME = Object.fromEntries(MEALS);
 const MULTS = [0.25, 1 / 3, 0.5, 1, 1.5, 2];
 const same = (a, b) => Math.abs((a || 1) - (b || 1)) < 0.01;
-const multLabel = m => same(m, 0.25) ? '¼' : same(m, 1 / 3) ? '⅓' : same(m, 0.5) ? '½' : same(m, 1.5) ? '1½' : same(m, 2) ? '2×' : same(m, 1) ? '1×' : `${fmt1(m)}×`;
+const multLabel = m => { const s = sbFrac(+m > 0 ? +m : 1); return /\d$/.test(s) ? `${s}×` : s; }; // ¼, ⅓, ½, ¾, 1½, 2½, 1×, 3×, 1.2×
 const mealFor = d => { const h = d.getHours(); return h >= 4 && h < 11 ? 'breakfast' : h >= 11 && h < 16 ? 'lunch' : h >= 16 && h < 22 ? 'dinner' : 'snack'; };
 const NUTR = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'caffeine'];
 const NUTR_KIND = { kcal: 'kcal', protein: 'g', carbs: 'g', fat: 'g', fiber: 'g', sugar: 'g', sodium: 'mg', caffeine: 'mg' };
@@ -651,7 +653,8 @@ const LIMITS = {
   sb: { servings: 20, kcal: 5000, grams: 1000, addOn: 500, recipeServings: 1000 },
   target: { kcal: { min: 800, low: 1200, max: 8000, keep: [100, 20000] }, protein: { max: 500, keep: [0, 2000] }, carbs: { max: 1000, keep: [0, 3000] },
     fat: { max: 400, keep: [0, 2000] }, waterMl: { min: 250, max: 20000, keep: [1, 20000] }, fiber: { max: 1000, keep: [0, 1000] },
-    sugar: { max: 2000, keep: [0, 2000] }, sodium: { max: 50000, keep: [0, 50000] }, caffeineMax: { max: 5000, keep: [0, 5000] },
+    sugar: { max: 2000, keep: [0, 2000] }, sodium: { max: 50000, keep: [0, 50000] },
+    caffeineMax: { min: 1, max: 5000, keep: [0, 5000], low: 'For no limit, turn off Track caffeine.' }, waterEvery: { min: 1, max: 6, keep: [1, 24] },
     cutoffHours: { max: 16, keep: [0, 24] }, trainKcal: { max: 5000, keep: [0, 5000] }, trainCarbs: { max: 1000, keep: [0, 1000] } }
 };
 // how a limit reads: "6,000 cal", "600 g protein", "25,000 mg sodium"
@@ -677,6 +680,35 @@ const DTYPES = [
   ['beer', 'Beer', 0], ['wine', 'Wine', 0], ['spirit', 'Spirits', 0], ['cocktail', 'Cocktails', 0], ['seltzer', 'Hard seltzer', 0],
 ];
 const HYD = Object.fromEntries(DTYPES.map(d => [d[0], d[2]]));
+// a typed drink's type, guessed from its name; the Add food form offers these four
+const DT_TYPED = [['water', 'Water'], ['coffee', 'Coffee'], ['tea', 'Tea'], ['other', 'Other']];
+const dtypeGuess = name => { const s = String(name || '');
+  return /\b(tea|teas|matcha|chai|rooibos)\b/i.test(s) ? 'tea' : /\b(coffee|espresso|latte|americano|cappuccino|macchiato|mocha|cold brew|flat white)\b/i.test(s) ? 'coffee'
+    : /\bwater\b/i.test(s) ? 'water' : 'other'; };
+// typical carbs per 100 ml when a typed alcoholic drink has no calories (FDC: beer 12 oz at 5% 13 g, red wine 5 oz 4 g; hard cider 12 oz about 21 g)
+const ALC_CARBS = [[/\b(beer|ale|lager|ipa|stout|porter|pils|pilsner|bitter|saison|hefeweizen)\b/i, 3.7, 'beer'], [/\bcider\b/i, 5.9, 'cider'],
+  [/\b(wine|ros[eé]|prosecco|champagne|cava)\b/i, 2.7, 'wine']];
+// Before a typed item is added: everything that looks off, in one list. Calories against 4 per g of protein and carbs, 9 per g of fat and 7 per g
+// of alcohol, once some macros are typed: with all three typed, a gap over 35% and over 50 cal asks; with some left blank, only macros that come
+// to more than the calories. A drink with alcohol and too few calories asks too. use: a calorie number to offer ({ kcal, carbs, note }).
+function typedChecks(it, ml, abv, typed){
+  const out = { text: [], use: null }, alc = ml * abv / 100 * 0.789, alcKcal = Math.round(alc * 7), P = it.protein, C = it.carbs, F = it.fat;
+  const fromM = Math.round(4 * (P + C) + 9 * F + 7 * alc), gap = fromM - it.kcal, and = abv ? ', fat and alcohol' : ' and fat';
+  if (abv && it.kcal < alcKcal * 0.8){
+    const c = !typed('carbs') && ALC_CARBS.find(([re]) => re.test(it.name)), g = c ? Math.round(ml * c[1] / 100) : 0;
+    out.text.push(it.kcal ? `The alcohol alone is about ${fmt(alcKcal)} cal, more than the ${fmt1(it.kcal)} you typed.` :
+      `No calories typed, but the alcohol alone is about ${fmt(alcKcal)} cal.`);
+    out.use = { kcal: fromM + 4 * g, carbs: g, note: c ? `That's the alcohol plus typical ${c[2]} carbs (about ${g} g).` : P + C + F > 0 ?
+      "That's the alcohol plus the protein, carbs and fat you typed." : "That's the alcohol alone. A sweet drink has more." };
+  } else if (P + C + F > 0 && Math.abs(gap) > 50 && Math.abs(gap) > 0.35 * Math.max(it.kcal, fromM) && (gap > 0 || ['protein', 'carbs', 'fat'].every(typed))){
+    out.text.push(it.kcal ? `${fmt1(it.kcal)} cal doesn't match the protein, carbs${and}, which add up to about ${fmt(fromM)} cal.` :
+      `No calories typed, but the protein, carbs${and} add up to about ${fmt(fromM)} cal.`);
+    out.use = { kcal: fromM, carbs: 0, note: `That's from the protein, carbs${and}.` };
+  }
+  const big = overLimit(it, ITEM_NUM);
+  if (big) out.text.push(`That's a lot — ${limText(big.k, big.v)}?`);
+  return out;
+}
 const hydOf = dt => typeof dt === 'string' && Object.prototype.hasOwnProperty.call(HYD, dt) ? HYD[dt] : null; // 'constructor' isn't a drink type
 // Sources for DRINKS (label = brand nutrition label; FDC = USDA FoodData Central):
 // Coffee: FDC brewed coffee, 355 g (95 mg caffeine per 8 oz). Tea: FDC black tea brewed, caffeine mid-range of 40 to 70 mg per 12 oz.
@@ -1137,7 +1169,7 @@ function mergeSettings(s){
   o.remind.mealOn = pick(r.mealOn, bool, rd.mealOn); o.remind.waterOn = pick(r.waterOn, bool, rd.waterOn);
   o.remind.waterFrom = pick(r.waterFrom, isHHMM, rd.waterFrom); o.remind.waterTo = pick(r.waterTo, isHHMM, rd.waterTo);
   const every = typeof r.waterEvery === 'string' && r.waterEvery.trim() ? amountIn(r.waterEvery, 'h').n : r.waterEvery; // the box saves what was typed
-  o.remind.waterEvery = num(every, [1, 24], rd.waterEvery);
+  o.remind.waterEvery = num(every, LIMITS.target.waterEvery.keep, rd.waterEvery);
   // the workout checkbox used to be off unless you set up training days; now it shows, with no days checked for you
   if (!(typeof src.trainV === 'number' && src.trainV >= 2)){ if (!tr.on){ o.train.on = true; o.train.days = []; } o.trainV = 2; }
   return o;
@@ -2604,7 +2636,8 @@ function remindPanel(){
       `value="${esc(r.waterFrom)}"></label><label class="fld" for="rw-to"><span>Until</span><input id="rw-to" data-rem="waterTo" type="time" ` +
       `value="${esc(r.waterTo)}"></label><label class="fld" for="rw-every"><span>Every</span><span class="in"><input id="rw-every" ` +
       `data-rem="waterEvery" inputmode="numeric" value="${esc(r.waterEvery)}"><span class="u">hr</span></span></label></div>
-      <p class="note">${times.length ? `At ${times.map(timeOfHHMM).join(', ')}.` : 'Pick a time range.'}</p>` : ''}
+      ${waterEveryOf(r).err ? `<p class="err" id="rw-err" role="alert">${esc(waterEveryOf(r).err)}</p>` :
+        `<p class="note">${times.length ? `At ${times.map(timeOfHHMM).join(', ')}.` : 'Pick a time range.'}</p>`}` : ''}
     <button type="button" class="primary" data-act="calAdd" id="calAdd"${r.mealOn || (r.waterOn && times.length) ? '' : ' disabled'}>Add to Calendar</button>
     ${isIOS && standalone() ? `<p class="note">Nothing opened? <a href="${esc(calLink())}" id="calSafari">Open in Safari</a> and tap Add to Calendar there.</p>` : ''}
     <p class="note">The reminders repeat every day. To change them later, delete the old ones in Calendar first, then add them again.</p>
@@ -2743,6 +2776,12 @@ function mlChanged(it, i, ml){
     const p = $(`#f-${i}-portion`); if (p) p.value = it.portion;
   }
 }
+// the editor's Other chip: shows a multiplier that isn't one of MULTS (¾, 2½, 3×), and opens a box to type one
+function multOther(it, i){
+  const own = !MULTS.some(m => same(it.mult, m)), l = own ? multLabel(it.mult) : 'Other';
+  return `<button type="button" class="m" data-act="multOther" data-i="${i}" aria-pressed="${own}" aria-expanded="${S.sheet && S.sheet.multBox === i}" ` +
+    `id="m-${i}-o"${own ? ` aria-label="${esc(l)}, other amount"` : ''}>${esc(l)}</button>`;
+}
 function logsText(it, f){ const v = eff(it)[f]; return `Logs ${fmt1(v)} (at ${multLabel(it.mult)})`; }
 function itemRow(it, i, R){
   const x = eff(it), ex = S.settings.extras;
@@ -2757,10 +2796,13 @@ function itemRow(it, i, R){
     <div class="iact">
       <div class="mults" role="group" aria-label="Scale what you logged of the ${esc(it.name)}">${MULTS.map((m, k) =>
         `<button type="button" class="m" data-act="mult" data-i="${i}" data-v="${k}" aria-pressed="${same(it.mult,
-        m)}" id="m-${i}-${k}">${multLabel(m)}</button>`).join('')}</div>
+        m)}" id="m-${i}-${k}">${multLabel(m)}</button>`).join('')}${multOther(it, i)}</div>
       <button type="button" class="ghost sm" data-act="editItem" data-i="${i}" id="ed-${i}" aria-expanded="${R.editing === i}">${R.editing === i ? 'Done' : 'Edit'}</button>
       <button type="button" class="ghost sm danger" data-act="dropItem" data-i="${i}" id="dr-${i}" aria-label="Remove ${esc(it.name)}">Remove</button>
     </div>
+    ${R.multBox === i ? `<div class="addrow multbox"><label class="fld" for="mo-${i}"><span>How many? Like ¾, 2 1/2 or 3</span><input id="mo-${i}" ` +
+      `data-bind="multText" autocomplete="off" value="${esc(R.multText || '')}" data-autofocus></label><button type="button" class="btn sm" data-act="multUse" ` +
+      `data-i="${i}" id="mo-use-${i}">Use</button></div>${R.multErr ? `<p class="err" id="mo-err-${i}" role="alert">${esc(R.multErr)}</p>` : ''}` : ''}
     ${R.editing === i ? `<div class="efields">
       <label class="fld wide" for="f-${i}-name"><span>Name</span><input id="f-${i}-name" data-i="${i}" data-f="name" value="${esc(it.name)}" maxlength="80"></label>
       <label class="fld wide" for="f-${i}-portion"><span>Portion</span><input id="f-${i}-portion" data-i="${i}" data-f="portion" value="${esc(it.portion)}" maxlength="60"></label>
@@ -2870,7 +2912,7 @@ function saveEdit(){
   if (bad.length){ bad.forEach(t => fieldErr(t, true)); bad[0].focus(); toast("One of the numbers can't be read. Fix it first."); return; }
   const over = d.items.map(it => overLimit(it, ITEM_NUM)), huge = over.find(o => o && o.max);
   if (huge){ toast(overMax(huge.k)); return; }
-  const big = over.find((o, i) => o && d.items[i].edited), sig = JSON.stringify(d.items.map(it => ITEM_NUM.map(k => it[k])));
+  const big = over.find((o, i) => o && (d.items[i].edited || R.sb)), sig = JSON.stringify(d.items.map(it => ITEM_NUM.map(k => it[k])));
   if (big && R.bigOk !== sig){
     R.bigOk = sig; R.bigMsg = `That's a lot — ${limText(big.k, big.v)}? Tap ${R.isNew ? 'Add again to log' : 'Save again to keep'} it.`; renderSheet(); return;
   }
@@ -2974,7 +3016,9 @@ function describeSheet(R){
       ${m.drink ? `<label class="fld" for="mn-amt"><span>How much?</span><span class="in"><input id="mn-amt" data-mf="amt" inputmode="decimal" autocomplete="off" ` +
         `value="${esc(m.amt || '')}" aria-describedby="mn-amtnote"><span class="u">${esc(S.settings.unit)}</span></span></label>
       <p class="note" id="mn-amtnote">A plain number is ${esc(S.settings.unit)}. You can also type 500 ml, 33 cl, 1 L, 16 oz or 2 cups.
-        ${m.alc ? "Alcohol doesn't count" : 'It counts'} toward your water.</p>
+        ${m.alc ? "Alcohol doesn't count toward your water." : 'Water, coffee and tea count fully toward your water, other drinks 90%.'}</p>
+      ${m.alc ? '' : `<div class="chips" role="group" aria-label="What kind of drink">${DT_TYPED.map(([k, l]) => `<button type="button" class="chip" ` +
+        `data-act="manualDt" data-v="${k}" aria-pressed="${(m.dtype || dtypeGuess(m.name)) === k}" id="mn-dt-${k}">${l}</button>`).join('')}</div>`}
       <label class="check" for="mn-alc"><input type="checkbox" id="mn-alc" data-act="manualAlc"${m.alc ? ' checked' : ''}> Alcohol</label>
       ${m.alc ? `<label class="fld" for="mn-abv"><span>Strength</span><span class="in"><input id="mn-abv" data-mf="abv" inputmode="decimal" autocomplete="off" ` +
         `value="${esc(m.abv || '')}" aria-describedby="mn-abvnote"><span class="u">% ABV</span></span></label>
@@ -2983,6 +3027,8 @@ function describeSheet(R){
         `<button type="button" class="chip" data-act="manualMeal" data-v="${k}" aria-pressed="${R.meal === k}" ` +
         `id="mm-${k}">${l}</button>`).join('')}</div>`}
       ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
+      ${R.use ? `<div id="mn-usebox"><button type="button" class="btn" data-act="manualUse" id="mn-use">Use ${fmt(R.use.kcal)} cal</button>` +
+        `<p class="note" id="mn-usenote">${esc(R.use.note)}</p></div>` : ''}
       ${swapNote(R)}<button type="button" class="primary" data-act="addManual" id="mn-add">Add to ${esc(dayWord(R.sb ? R.sb.date : R.date || S.date))}</button>
       ${R.sb ? '' : S.apiKey ? `<button type="button" class="linkish" data-act="aiMode" id="mn-ai">Describe it instead</button>` :
         `<p class="note">With your Claude API key, you can describe food in words instead.</p>`}`;
@@ -3541,11 +3587,16 @@ function csvDays(){
   }
   return rows.map(r => r.map(csvCell).join(',')).join('\r\n');
 }
+// the water reminder's "every N hours": { n }, or { err } when it can't be read or is outside LIMITS.target.waterEvery
+function waterEveryOf(r){
+  const L = LIMITS.target.waterEvery, raw = String(r.waterEvery == null ? '' : r.waterEvery).trim(), a = amountIn(raw, 'h');
+  return raw && a.n >= L.min && a.n <= L.max ? { n: a.n } : { err: `Water reminders can be every ${L.min} to ${L.max} hours. Type a number like 2.` };
+}
 function waterTimes(r){
-  const [fh, fm] = String(r.waterFrom).split(':').map(Number), [th, tm] = String(r.waterTo).split(':').map(Number), every = Math.max(1, Math.min(6, Math.round(amountIn(r.waterEvery, 'h').n || 2)));
-  const out = [], from = fh * 60 + (fm || 0), to = th * 60 + (tm || 0);
-  if (!(to > from)) return out;
-  for (let m = from; m <= to && out.length < 12; m += every * 60) out.push(`${pad(Math.floor(m / 60))}:${pad(m % 60)}`);
+  const [fh, fm] = String(r.waterFrom).split(':').map(Number), [th, tm] = String(r.waterTo).split(':').map(Number), w = waterEveryOf(r);
+  const out = [], from = fh * 60 + (fm || 0), to = th * 60 + (tm || 0), step = Math.round((w.n || 0) * 60);
+  if (w.err || !(to > from)) return out;
+  for (let m = from; m <= to && out.length < 12; m += step) out.push(`${pad(Math.floor(m / 60))}:${pad(m % 60)}`);
   return out;
 }
 function icsText(r){
@@ -3677,6 +3728,9 @@ function sbValidate(raw){
   if (ps && typeof ps === 'object' && rng(ps.kcal, L.kcal)){
     const g = v => (rng(v, L.grams) ? v : null); // a macro Supper Board couldn't read stays null: the sheet says "not sent" and it logs as 0
     p.perServing = { kcal: ps.kcal, protein: g(ps.protein), carbs: g(ps.carbs), fat: g(ps.fat) };
+  } else {
+    const bk = ps && typeof ps === 'object' && typeof ps.kcal === 'number' ? ps.kcal : raw.badKcal; // badKcal: kept for a waiting meal
+    if (typeof bk === 'number' && isFinite(bk) && (bk < 0 || bk > L.kcal)) p.badKcal = bk;
   }
   if (Array.isArray(raw.ingredients)) p.ingredients = raw.ingredients.filter(x => typeof x === 'string' && x.trim()).slice(0, 60).map(x => x.replace(/\s+/g, ' ').trim().slice(0, 200));
   if (p.perServing && rng(raw.addOnProtein, L.addOn) && raw.addOnProtein > 0) p.addOnProtein = raw.addOnProtein;
@@ -3851,7 +3905,8 @@ function sbSheet(R){
       <p class="note num">Per serving: ${fmt(ps.kcal)} cal · P ${sbG(ps.protein)} · C ${sbG(ps.carbs)} · F ${sbG(ps.fat)}</p>
       ${p.addOnProtein ? `<label class="check" for="sb-addon"><input type="checkbox" id="sb-addon" data-bind="addOn"${R.addOn ? ' checked' :
         ''}> Add the protein add-on (about +${fmt1(p.addOnProtein)} g protein and ${fmt(p.addOnProtein * 4)} cal each)</label>` : ''}`
-    : `<p class="note">Supper Board didn't send numbers for this one. ${S.apiKey ?
+    : `<p class="note">${p.badKcal != null ? `The numbers Supper Board sent looked wrong: ${fmt(p.badKcal)} cal a serving ${p.badKcal > 0 ?
+      'is more than Fuel Log accepts' : "can't be right"}. ` : "Supper Board didn't send numbers for this one. "}${S.apiKey ?
       'Claude can estimate them from the recipe, and you check the estimate before it is added.' :
       'Enter the numbers yourself, or add your Claude API key in Settings to have them estimated.'}</p>`}
     ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
@@ -3871,8 +3926,10 @@ function sbReadServings(R){
 function sbAdd(){
   const R = S.sheet, p = R.p; if (!p.perServing) return;
   const n = sbReadServings(R); if (!n) return;
-  const name = (R.name || '').trim().slice(0, 80) || p.name, date = sbDay(R);
-  const e = makeEntry(date, 'meal', [sbItem(p, n, R.addOn, name)], { title: name, meal: R.meal, src: 'supperboard', sbId: p.id, exact: false, reviewed: true });
+  const name = (R.name || '').trim().slice(0, 80) || p.name, date = sbDay(R), one = sbItem(p, n, R.addOn, name);
+  const big = overLimit(one, ITEM_NUM), sig = JSON.stringify([n, !!R.addOn, one.kcal]);
+  if (big && R.bigOk !== sig){ R.bigOk = sig; R.error = `That's a lot — ${limText(big.k, big.v)}? Tap Add again to log it.`; renderSheet(); return; }
+  const e = makeEntry(date, 'meal', [one], { title: name, meal: R.meal, src: 'supperboard', sbId: p.id, exact: false, reviewed: true });
   addEntry(date, e, true);
   sbDone(p.id);
   sbSaved(p.id, R.source);
@@ -4224,8 +4281,9 @@ document.addEventListener('click', ev => {
       if (!R.mealSet) R.meal = R.date === todayKey() ? mealFor(new Date()) : 'snack';
       if (R.kind === 'photo' && !R.timeSet) R.time = mealClock(R.date, R.meal);
       renderSheet(); break;
-    case 'manualDrink': R.manual.drink = !R.manual.drink; renderSheet(); break;
-    case 'manualAlc': R.manual.alc = !R.manual.alc; renderSheet(); break;
+    case 'manualDrink': R.manual.drink = !R.manual.drink; R.use = null; renderSheet(); break;
+    case 'manualAlc': R.manual.alc = !R.manual.alc; R.use = null; renderSheet(); break;
+    case 'manualDt': R.manual.dtype = b.dataset.v; renderSheet(); break;
     case 'readText': {
       const text = (R.text || '').trim();
       if (!text){ R.error = 'Type what you ate or drank first.'; renderSheet(); break; }
@@ -4243,6 +4301,11 @@ document.addEventListener('click', ev => {
       }
       readNow({ text, caption: '', mode: 'meal', ...at, replaces: old }); break;
     }
+    case 'manualUse':
+      if (!R.use) break;
+      R.manual.kcal = String(R.use.kcal); if (R.use.carbs) R.manual.carbs = String(R.use.carbs);
+      R.use = null; R.useNow = true;
+    // falls through: Use N cal adds it with that number, past the checks it was offered for
     case 'addManual': {
       const m = R.manual, n = k => String(m[k] || '').trim() ? nutrCheck(k, m[k]).n : 0;
       if (!String(m.name || '').trim()){ R.error = 'Give it a name.'; renderSheet(); break; }
@@ -4265,16 +4328,14 @@ document.addEventListener('click', ev => {
         }
       } else if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ R.error = 'Enter at least the calories.'; renderSheet(); break; }
       const it = { name: m.name.trim().slice(0, 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : drink ? waterText(ml) : '', kind: drink ? 'drink' : 'food', ml };
-      if (drink) it.dtype = 'other';
+      if (drink) it.dtype = abv ? 'other' : m.dtype || dtypeGuess(it.name);
       if (abv){ it.alcohol = true; it.std = Math.round(ml * abv / 100 * 0.789 / 14 * 100) / 100; }
       for (const k of NUTR) it[k] = n(k);
-      const alcKcal = Math.round(ml * abv / 100 * 0.789 * 7), alcSig = JSON.stringify([ml, abv, it.kcal]);
-      if (abv && it.kcal < alcKcal * 0.8 && R.alcOk !== alcSig){
-        R.alcOk = alcSig; R.error = `The alcohol alone is about ${fmt(alcKcal)} cal. Type the calories, or tap Add again to log ${fmt(it.kcal)} cal.`;
-        renderSheet(); break;
+      const why = typedChecks(it, ml, abv, k => !!String(m[k] || '').trim()), sig = JSON.stringify([ml, abv, ...ITEM_NUM.map(k => it[k])]), use = R.useNow;
+      R.useNow = false;
+      if (why.text.length && R.confirmOk !== sig && !use){
+        R.confirmOk = sig; R.use = why.use; R.error = `${why.text.join(' ')} Tap Add again to log it${why.use ? ' as typed' : ''}.`; renderSheet(); break;
       }
-      const big = overLimit(it, ITEM_NUM), sig = JSON.stringify(ITEM_NUM.map(k => it[k]));
-      if (big && R.bigOk !== sig){ R.bigOk = sig; R.error = `That's a lot — ${limText(big.k, big.v)}? Tap Add again to log it.`; renderSheet(); break; }
       const date = R.sb ? R.sb.date : R.date || S.date, sb = R.sb, old = R.replaces;
       const e = makeEntry(date, drink ? 'drink' : 'meal', [it], { title: it.name.slice(0, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual', exact: !sb, reviewed: true });
       if (drink) delete e.meal;
@@ -4377,7 +4438,18 @@ document.addEventListener('click', ev => {
     case 'stopRead': if (readCtl) readCtl.abort(); break;
     case 'readBg': if (R.job) R.job.move(); break;
     case 'close': dismissSheet(); break;
-    case 'mult': R.draft.items[i].mult = MULTS[+b.dataset.v]; renderSheet(); break;
+    case 'mult': R.draft.items[i].mult = MULTS[+b.dataset.v]; R.multBox = -1; renderSheet(); break;
+    case 'multOther': {
+      const it = R.draft.items[i]; if (!it) break;
+      R.multBox = R.multBox === i ? -1 : i; R.multErr = ''; R.multText = MULTS.some(m => same(it.mult, m)) ? '' : sbFrac(it.mult); renderSheet(); break;
+    }
+    case 'multUse': {
+      const it = R.draft.items[i], raw = String(R.multText || '').trim(), r = amountIn(raw, 'count'), max = LIMITS.mult.max; if (!it) break;
+      R.multErr = !raw || isNaN(r.n) ? 'Type how many, like ¾, 2 1/2 or 3.' : !(r.n > 0) ? 'Type an amount above 0, like ¾ or 2.' :
+        r.n > max ? `At most ${fmt(max)}× of one item. Check the amount.` : '';
+      if (!R.multErr){ it.mult = r.n; R.multBox = -1; R.bigMsg = ''; }
+      renderSheet(); break;
+    }
     case 'editItem': R.editing = R.editing === i ? -1 : i; renderSheet(); break;
     case 'dropItem': R.draft.items.splice(i, 1); R.editing = -1; renderSheet(); break;
     case 'addItem':
@@ -4567,7 +4639,7 @@ document.addEventListener('click', ev => {
     case 'saveCaffeine': {
       const a = fieldAmounts(['#c-max', 'mg', 'Daily limit', 'caffeineMax'], ['#c-hours', 'h', 'Stop before bed', 'cutoffHours']);
       if (!a) break;
-      st.caffeineMax = Math.round(a[0]) || 400;
+      st.caffeineMax = Math.round(a[0]);
       const bt = ($('#c-bed') || {}).value;
       if (/^\d{2}:\d{2}$/.test(bt || '')) st.bedtime = bt;
       st.cutoffHours = Math.max(0, Math.round(a[1] * 2) / 2);
@@ -4578,7 +4650,11 @@ document.addEventListener('click', ev => {
     }
     case 'mealOn': st.remind.mealOn = !st.remind.mealOn; saveSettings(); render(); break;
     case 'waterOn': st.remind.waterOn = !st.remind.waterOn; saveSettings(); render(); break;
-    case 'calAdd': saveSettings(); openCalendarFile(st.remind); break;
+    case 'calAdd': {
+      const w = st.remind.waterOn && waterEveryOf(st.remind);
+      if (w && w.err){ toast(w.err); break; }
+      saveSettings(); openCalendarFile(st.remind); break;
+    }
     case 'dropSaved': {
       const id = b.dataset.id;
       if (S.confirmDrop !== id){ S.confirmDrop = id; render(); break; } S.confirmDrop = null;
@@ -4684,7 +4760,13 @@ document.addEventListener('input', ev => {
       }
       }
     return; }
-  if (t.dataset.mf){ R.manual[t.dataset.mf] = t.value; return; }
+  if (t.dataset.mf){
+    R.manual[t.dataset.mf] = t.value;
+    if (R.use){ R.use = null; const u = $('#mn-usebox'); if (u) u.remove(); }
+    if (t.dataset.mf === 'name' && !R.manual.dtype) document.querySelectorAll('#sheet [data-act="manualDt"]').forEach(c =>
+      c.setAttribute('aria-pressed', String(c.dataset.v === dtypeGuess(t.value))));
+    return;
+  }
   if (t.dataset.f && R.kind === 'edit'){
     const it = R.draft.items[+t.dataset.i]; if (!it) return;
     const f = t.dataset.f;
@@ -4738,6 +4820,7 @@ document.addEventListener('keydown', ev => {
     return;
   }
   if (ev.key === 'Escape' && S.sheet){ if (S.sheet.kind === 'reading'){ if (readCtl) readCtl.abort(); } else dismissSheet(); return; }
+  if (ev.key === 'Enter' && /^mo-\d+$/.test(t.id)){ ev.preventDefault(); const u = $('#mo-use-' + t.id.slice(3)); if (u) u.click(); return; }
   if (ev.key === 'Enter' && t.id === 'ed-fix'){ ev.preventDefault(); $('#fixIt') && $('#fixIt').click(); }
   if (ev.key === 'Enter' && t.id === 'caption'){ ev.preventDefault(); t.blur(); }
   if (ev.key === 'Enter' && (t.id === 'ib-pass' || t.id === 'ib-email')){ ev.preventDefault(); if (t.id === 'ib-email') $('#ib-pass') && $('#ib-pass').focus(); else ibEmail(); }
