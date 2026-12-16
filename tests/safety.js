@@ -46,8 +46,8 @@ const sbText = p => `Supper Board → Fuel Log: 1 serving of ${p.name} (${p.meal
     browser = await chromium.launch();
     const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
     if (at < 0) throw new Error('could not find the end of the app script');
-    // __stubPut wraps the app's own idbPut, so a test can make one particular save fail
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S });\nwindow.__stubPut = f => { idbPut = f(idbPut); };\n' + src.slice(at);
+    // __stubTx wraps the app's own write transaction, so a test can make one particular save fail
+    const hooked = src.slice(0, at) + 'Object.assign(window, { S });\nwindow.__stubTx = f => { idbTx = f(idbTx); };\n' + src.slice(at);
     let api = 'ok';
     const newPage = async () => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
@@ -206,7 +206,7 @@ const sbText = p => `Supper Board → Fuel Log: 1 serving of ${p.name} (${p.meal
       const { ctx, page, errors } = await newPage();
       await seed(page, { days: { [TODAY]: { date: TODAY, entries: [ent('e1', 'Oatmeal', 300, noon), ent('e2', 'Apple', 95, noon + 60000)] } }, kv: KV });
       await page.click('#e-e1'); await page.waitForSelector('#ed-date');
-      await page.evaluate(n => { let k = 0; window.__stubPut(real => (store, key, val) => store === 'days' && ++k === n ? Promise.reject(new Error('disk full')) : real(store, key, val)); },
+      await page.evaluate(n => { let k = 0; window.__stubTx(real => (store, fn) => store === 'days' && ++k === n ? Promise.reject(new Error('disk full')) : real(store, fn)); },
         failAt);
       await page.fill('#ed-date', YDAY); await page.click('#saveEdit'); await settle(page, 600);
       await page.reload(); await page.waitForSelector('#describe');

@@ -821,23 +821,221 @@ const failSave = () => {
   const n = Date.now(); if (n >= failToastAt && n - failToastAt < 10000) return;
   failToastAt = n; if (readOnly){ toast(RO_MSG); return; } toast("Couldn't save on this phone. Check that the browser isn't in private mode, and that the phone has free space.");
 };
-// returns a promise that says whether it was stored; lastSave holds the newest one (the Supper Board hook waits on it)
-function saveDay(date){
-  const d = S.days.get(date);
-  let p;
-  if (!d || (!d.entries.length && d.train == null)){ S.days.delete(date); p = idbDel('days', date); }
-  else p = idbPut('days', date, { date, entries: d.entries, train: d.train });
-  return lastSave = p.then(() => true, () => { failSave(); return false; });
+// Several copies of Fuel Log can be open at once (two tabs, a Home Screen app and the browser). So a save never writes what this copy
+// happens to hold: it works out what this copy changed since it last read or saved (entries by id, values by key or id) and applies
+// just that to a fresh read of the stored value, in one transaction. An entry another copy added stays; one it deleted stays deleted.
+const J = v => JSON.stringify(v === undefined ? null : v);
+const eid = e => isObj(e) && (typeof e.id === 'string' || typeof e.id === 'number') ? String(e.id) : '#' + J(e);
+const byT = (a, b) => ((a && a.t) || 0) - ((b && b.t) || 0);
+// [key, item] for each item: its id, and a second item with the same id (old data can have them) gets its own key, so none is lost
+function keyed(list, idf){
+  const n = new Map();
+  return (Array.isArray(list) ? list : []).map(x => { const id = idf(x), c = n.get(id) || 0; n.set(id, c + 1); return [c ? id + '\u0000' + c : id, x]; });
 }
-const saveKV = (k, v) => idbPut('kv', k, v).catch(failSave);
-const saveSettings = () => { S.meta.settingsSaved = true; saveKV('settings', S.settings); saveKV('meta', S.meta); };
+const snapList = (list, idf) => new Map(keyed(list, idf).map(([k, x]) => [k, J(x)]));
+// what changed in list since base (a snapshot): new or changed items by id, and the ids that are gone
+function diffList(base, list, idf){
+  const ups = new Map(), ids = new Set();
+  for (const [id, x] of keyed(list, idf)){ ids.add(id); if (base.get(id) !== J(x)) ups.set(id, clone(x)); }
+  return { ups, dels: new Set([...base.keys()].filter(id => !ids.has(id))) };
+}
+function applyList(stored, df, idf){
+  const out = [], done = new Set();
+  for (const [id, x] of keyed(stored, idf)){
+    if (df.dels.has(id)) continue;
+    if (df.ups.has(id)){ done.add(id); out.push(df.ups.get(id)); } else out.push(x);
+  }
+  for (const [id, x] of df.ups) if (!done.has(id)) out.push(x);
+  return out;
+}
+// each day as this copy last read or saved it: entry id → its JSON, and the workout-day mark
+const dayBase = new Map();
+const daySnap = d => ({ ids: snapList(d && d.entries, eid), train: d && typeof d.train === 'boolean' ? d.train : undefined });
+let saveGen = 0, lastWrite = Promise.resolve();
+const wrote = p => { saveGen++; lastWrite = Promise.all([lastWrite, p.catch(() => {})]); return p; };
+// one readwrite transaction: fn(store, on) reads with on(request, callback); a callback that throws (a full disk) aborts it all
+async function idbTx(store, fn){
+  if (readOnly) throw roError();
+  const d = await idb();
+  return new Promise((res, rej) => {
+    let err = null;
+    const t = d.transaction(store, 'readwrite');
+    const on = (rq, cb) => { rq.onsuccess = ev => { try { cb(ev.target.result); } catch (e){ err = err || e; try { t.abort(); } catch (x){} } }; };
+    const out = fn(t.objectStore(store), on);
+    t.oncomplete = () => res(out);
+    t.onerror = () => rej(err || t.error);
+    t.onabort = () => rej(err || t.error || new Error('save aborted'));
+  });
+}
+// saves these days in one transaction; returns a promise that says whether they were stored. lastSave holds the newest one (the
+// Supper Board hook waits on it). A failed save leaves its changes marked as unsaved, so the next save of that day tries them again.
+function saveDays(dates){
+  const jobs = [];
+  for (const date of new Set(dates)){
+    const d = S.days.get(date), base = dayBase.get(date) || daySnap(null), next = daySnap(d);
+    const df = diffList(base.ids, d ? d.entries : [], eid), train = next.train, tr = train !== base.train;
+    dayBase.set(date, next);
+    if (d && !d.entries.length && d.train == null) S.days.delete(date);
+    if (df.ups.size || df.dels.size || tr) jobs.push({ date, base, next, df, train, tr });
+  }
+  const p = !jobs.length ? Promise.resolve([]) : wrote(idbTx('days', (s, on) => jobs.map(j => {
+    const r = { date: j.date, other: false };
+    on(s.get(j.date), v => {
+      const had = v && Array.isArray(v.entries) ? v : null;
+      const entries = applyList(had ? had.entries : [], j.df, eid).sort(byT);
+      const train = j.tr ? j.train : had && typeof had.train === 'boolean' ? had.train : undefined;
+      if (!entries.length && train == null) s.delete(j.date); else s.put({ date: j.date, entries, train }, j.date);
+      r.other = train !== j.train || entries.length !== j.next.ids.size || keyed(entries, eid).some(([k, e]) => j.next.ids.get(k) !== J(e));
+    });
+    return r;
+  })));
+  return lastSave = p.then(rs => {
+    if (rs.length) post('days', rs.length > 20 ? null : rs.map(r => r.date));
+    const other = rs.filter(r => r.other).map(r => r.date);
+    if (other.length) markStale('days', other);
+    return true;
+  }, () => { jobs.forEach(unsaveDay); failSave(); return false; });
+}
+const saveDay = date => saveDays([date]);
+function unsaveDay(j){
+  const cur = dayBase.get(j.date); if (!cur) return;
+  for (const id of j.df.dels) if (!cur.ids.has(id)) cur.ids.set(id, j.base.ids.get(id));
+  for (const [id, x] of j.df.ups) if (cur.ids.get(id) === J(x)){ if (j.base.ids.has(id)) cur.ids.set(id, j.base.ids.get(id)); else cur.ids.delete(id); }
+  if (j.tr && cur.train === j.train) cur.train = j.base.train;
+}
+// saved values (kv store), each as this copy last read or saved it. Lists merge by id, meta and foods by key, sbImported as a set;
+// the rest (settings, API key, inbox sign-in) are one value each, and the newest save wins.
+const kvBase = new Map();
+const KV_LIST = { saved: m => isObj(m) && m.id != null ? String(m.id) : '#' + J(m), sbPaste: x => isObj(x) && isObj(x.p) ? String(x.p.id) : '#' + J(x) };
+const KV_KEYS = new Set(['meta', 'foods']);
+const kvMerges = k => !!KV_LIST[k] || KV_KEYS.has(k) || k === 'sbImported';
+function kvMerge(k, base, mine, stored){
+  const arr = v => Array.isArray(v) ? v : [];
+  if (KV_LIST[k]){ const f = KV_LIST[k]; return applyList(stored, diffList(snapList(base, f), mine, f), f); }
+  if (KV_KEYS.has(k)){
+    const b = isObj(base) ? base : {}, m = isObj(mine) ? mine : {}, out = isObj(stored) ? { ...stored } : {};
+    for (const x of new Set([...Object.keys(b), ...Object.keys(m)])) if (J(b[x]) !== J(m[x])){
+      if (Object.prototype.hasOwnProperty.call(m, x)) out[x] = m[x]; else delete out[x];
+    }
+    return out;
+  }
+  if (k === 'sbImported'){
+    const b = new Set(arr(base)), m = new Set(arr(mine)), st = arr(stored).filter(x => m.has(x) || !b.has(x));
+    return [...st, ...[...m].filter(x => !b.has(x) && !st.includes(x))].slice(-500);
+  }
+  return mine;
+}
+// resolves to whether it was stored
+function saveKV(k, v){
+  const base = kvBase.get(k), mine = v === undefined ? undefined : clone(v);
+  kvBase.set(k, mine);
+  const p = wrote(idbTx('kv', (s, on) => { const r = { other: false };
+    on(s.get(k), v => { const out = kvMerge(k, base, mine, v); s.put(out, k); r.other = J(out) !== J(mine); });
+    return r; }));
+  return p.then(r => { post('kv', k); if (r.other) markStale('kv', [k]); return true; }, () => { if (kvBase.get(k) === mine) kvBase.set(k, base); failSave(); return false; });
+}
+async function delKV(k){ kvBase.delete(k); try { await wrote(idbDel('kv', k)); post('kv', k); } catch (e){} }
+const saveSettings = () => { S.meta.settingsSaved = true; return Promise.all([saveKV('settings', S.settings), saveKV('meta', S.meta)]).then(r => r.every(Boolean)); };
 const saveMeta = () => saveKV('meta', S.meta);
+
+// Other copies hear about each save on a BroadcastChannel ({store, key}; key null = all of that store) and re-read what changed; every
+// copy re-reads everything when it's shown again. While a sheet is open nothing is re-read, so an edit in progress is never redrawn or
+// overwritten; it catches up when the sheet closes. Changes this copy hasn't saved yet are kept on top of what it reads.
+const chan = (() => { try { return typeof BroadcastChannel === 'function' ? new BroadcastChannel('fuel-log') : null; } catch (e){ return null; } })();
+function post(store, key){ try { if (chan) for (const k of key == null ? [null] : [].concat(key)) chan.postMessage({ store, key: k }); } catch (e){} }
+const stale = { days: new Set(), kv: new Set(), queue: false };
+let syncT = null, syncing = false, syncReady = false;
+function markStale(store, keys){
+  if (store === 'all'){ stale.days.add(null); stale.kv.add(null); stale.queue = true; }
+  else if (store === 'queue') stale.queue = true;
+  else if (store === 'days' || store === 'kv') for (const k of keys == null ? [null] : [].concat(keys)) stale[store].add(k);
+  else return;
+  clearTimeout(syncT); syncT = setTimeout(syncNow, 30);
+}
+if (chan) chan.onmessage = ev => { const m = ev.data; if (m && typeof m === 'object') markStale(m.store, m.key == null ? null : String(m.key)); };
+async function readSome(store, keys){
+  if (keys.includes(null)) return new Map((await idbAll(store)).map(([k, v]) => [String(k), v]));
+  const d = await idb();
+  return new Promise((res, rej) => {
+    const out = new Map(), t = d.transaction(store), s = t.objectStore(store);
+    for (const k of keys) s.get(k).onsuccess = ev => out.set(k, ev.target.result);
+    t.oncomplete = () => res(out); t.onerror = t.onabort = () => rej(t.error || new Error('read aborted'));
+  });
+}
+async function syncNow(){
+  if (!syncReady || readOnly || S.readOnly || S.sheet || syncing) return;
+  if (!stale.days.size && !stale.kv.size && !stale.queue) return;
+  const want = { days: [...stale.days], kv: [...stale.kv], queue: stale.queue };
+  stale.days.clear(); stale.kv.clear(); stale.queue = false;
+  syncing = true;
+  let again = false;
+  try {
+    await lastWrite;
+    const gen = saveGen;
+    const days = want.days.length ? await readSome('days', want.days) : null, kv = want.kv.length ? await readSome('kv', want.kv) : null;
+    const queue = want.queue ? (await idbAll('queue')).map(([, v]) => v) : null;
+    if (gen !== saveGen || S.sheet){ markBack(want); again = !S.sheet; return; }
+    let changed = false;
+    if (days){
+      const all = want.days.includes(null), dates = new Set(all ? [...days.keys(), ...S.days.keys()] : want.days);
+      for (const date of dates) if (takeDay(date, days.get(date))) changed = true;
+    }
+    if (kv){
+      const all = want.kv.includes(null), keys = all ? new Set([...kv.keys(), ...kvBase.keys()]) : want.kv;
+      for (const k of ['sbImported', ...[...keys].filter(k => k !== 'sbImported')]) if (all || keys.includes(k)) if (takeKV(k, kv.get(k))) changed = true;
+    }
+    if (queue && takeQueue(queue)) changed = true;
+    if (changed) render();
+  } catch (e){ console.error('Fuel Log: could not re-read the log', e); }
+  finally { syncing = false; if (again || stale.days.size || stale.kv.size || stale.queue){ clearTimeout(syncT); syncT = setTimeout(syncNow, 30); } }
+}
+function markBack(want){ want.days.forEach(k => stale.days.add(k)); want.kv.forEach(k => stale.kv.add(k)); if (want.queue) stale.queue = true; }
+// one day as stored now, with any change this copy hasn't saved yet on top; says whether what this copy shows changed
+function takeDay(date, v){
+  if (!isKey(date)) return false;
+  const st = v && Array.isArray(v.entries) ? { entries: v.entries, train: typeof v.train === 'boolean' ? v.train : undefined } : null;
+  const d = S.days.get(date), base = dayBase.get(date) || daySnap(null), df = diffList(base.ids, d ? d.entries : [], eid);
+  const entries = applyList(st ? st.entries : [], df, eid).sort(byT), dTrain = d ? d.train : undefined;
+  const train = dTrain !== base.train ? dTrain : st ? st.train : undefined;
+  dayBase.set(date, daySnap(st));
+  if (d && J(d.entries) === J(entries) && d.train === train) return false;
+  if (!entries.length && train == null){ const had = S.days.delete(date); return had && !!(d.entries.length || d.train != null); }
+  if (d){ d.entries = entries; d.train = train; } else S.days.set(date, { date, entries, train });
+  return true;
+}
+function takeKV(k, v){
+  const before = kvBase.get(k);
+  kvBase.set(k, v === undefined ? undefined : clone(v));
+  const mine = { saved: S.saved, foods: S.foods, meta: S.meta, sbImported: S.sbImported, sbPaste: S.sbQ.filter(q => q.source === 'paste').map(q => ({ p: q.p })) }[k];
+  const val = kvMerges(k) ? kvMerge(k, before, clone(mine), v) : v;
+  let was;
+  switch (k){
+    case 'settings': if (!isObj(v)) return false; was = J(S.settings); S.settings = mergeSettings(v); return was !== J(S.settings);
+    case 'meta': was = J(S.meta); S.meta = isObj(val) ? val : {}; return was !== J(S.meta);
+    case 'saved': was = J(S.saved); S.saved = normSavedList(val); return was !== J(S.saved);
+    case 'foods': was = J(S.foods); S.foods = normFoods(val); return was !== J(S.foods);
+    case 'secret': was = S.apiKey; S.apiKey = typeof v === 'string' ? v : ''; return was !== S.apiKey;
+    case 'inboxOn': was = S.inboxOn; S.inboxOn = v === true; return was !== S.inboxOn;
+    case 'sbImported': {
+      was = J(S.sbImported); S.sbImported = (Array.isArray(val) ? val : []).filter(x => typeof x === 'string').slice(-500);
+      S.sbQ = S.sbQ.filter(q => !S.sbImported.includes(q.p.id)); // logged in another copy: no longer waiting here
+      return was !== J(S.sbImported);
+    }
+    case 'sbPaste': {
+      was = J(S.sbQ.map(q => q.p.id));
+      const kept = sbRestore(val), old = S.sbQ.filter(q => q.source === 'paste');
+      S.sbQ = [...S.sbQ.filter(q => q.source !== 'paste'), ...kept.map(n => old.find(q => q.p.id === n.p.id) || n)];
+      return was !== J(S.sbQ.map(q => q.p.id));
+    }
+  }
+  return false;
+}
 // A failed read must never be followed by a save, or the empty or half-read log would overwrite the stored one. So a failed load is
 // tried again on a fresh connection (WebKit can drop it), and if it still fails the app goes read-only: idbPut and idbDel refuse.
 async function loadLog(){
   for (let i = 0; i < 3; i++){
     try { await loadAll(); return true; }
-    catch (e){ resetDB(); S.days.clear(); if (i < 2) await new Promise(r => setTimeout(r, 250 * (i + 1))); }
+    catch (e){ resetDB(); S.days.clear(); dayBase.clear(); kvBase.clear(); if (i < 2) await new Promise(r => setTimeout(r, 250 * (i + 1))); }
   }
   readOnly = S.readOnly = true; S.storeOK = false;
   return false;
@@ -847,8 +1045,10 @@ async function loadAll(){
   for (const [k, v] of await idbAll('days')) if (v && Array.isArray(v.entries)){
     if (isKey(String(k))) S.days.set(String(k), { date: String(k), entries: v.entries, train: typeof v.train === 'boolean' ? v.train : undefined }); else bad.push([k, v]);
   }
+  for (const [k, d] of S.days) dayBase.set(k, daySnap(d));
   try { await repairDays(bad); } catch (e){}
   const kv = Object.fromEntries(await idbAll('kv'));
+  for (const [k, v] of Object.entries(kv)) kvBase.set(k, v === undefined ? undefined : clone(v));
   if (kv.settings) S.settings = mergeSettings(kv.settings);
   // a new install (no saved settings, nothing logged) starts with the Workout day card off; saved settings are never changed here
   else if (!S.days.size){ S.settings.train.on = false; saveKV('settings', S.settings); }
@@ -1417,8 +1617,23 @@ function toJpeg(file, max = 1568){
   });
 }
 // the queue: photos and descriptions waiting to be read (no connection, or quick snap)
-async function enqueue(q){ S.queue.push(q); try { await idbPut('queue', q.id, q); return true; } catch (e){ failSave(); return false; } }
-async function dequeue(id){ S.queue = S.queue.filter(q => q.id !== id); try { await idbDel('queue', id); } catch (e){} }
+// queue items are stored one per id, so copies never overwrite each other's. qHere: not stored (yet), so only this copy has it;
+// qGone: removed by this copy, so a read that raced the removal doesn't bring it back
+const qHere = new Set(), qGone = new Set();
+async function putQ(q){
+  qGone.delete(q.id); qHere.add(q.id);
+  await wrote(idbPut('queue', q.id, q)); qHere.delete(q.id); post('queue', q.id); return true;
+}
+async function enqueue(q){ S.queue.push(q); try { return await putQ(q); } catch (e){ failSave(); return false; } }
+async function dequeue(id){ S.queue = S.queue.filter(q => q.id !== id); qGone.add(id); try { await wrote(idbDel('queue', id)); post('queue', id); } catch (e){} }
+// the queue as stored now: items another copy added join, items another copy finished or removed leave
+function takeQueue(list){
+  const items = list.filter(q => isObj(q) && q.id != null && !qGone.has(q.id)), ids = new Set(items.map(q => q.id)), was = J(S.queue.map(q => q.id));
+  S.queue = S.queue.filter(q => ids.has(q.id) || qHere.has(q.id));
+  for (const q of items) if (!S.queue.some(x => x.id === q.id)) S.queue.push(q);
+  S.queue.sort((a, b) => a.t - b.t);
+  return was !== J(S.queue.map(q => q.id));
+}
 function placeholder(date, q){
   const e = {
     id: q.entryId,
@@ -1492,60 +1707,68 @@ async function processQueue(){
   if (S.readOnly) return;
   if (qBusy){ qAgain = true; return; }
   qBusy = true; qAgain = false;
-  try {
-    for (const q of [...S.queue]){
-      if (q.error && !retryable(q.error)) continue;
-      if (!S.apiKey || navigator.onLine === false) break;
-      const found = findEntry(q.entryId);
-      if (!found){ await dequeue(q.id); continue; }
-      let result, err = null;
-      try {
-        result = q.mode === 'label' ? await readLabel({ blob: q.blob, caption: q.caption }) : await readMeal({
-          blob: q.kind === 'photo' ? q.blob : null,
-          text: q.kind === 'text' ? q.text : '',
-          caption: q.caption
-        });
-      } catch (e){ err = e && e.kind ? e : { kind: 'api' }; }
-      const again = findEntry(q.entryId);
-      if (!again){ await dequeue(q.id); continue; }
-      const e = again.e;
-      if (err){
-        if (retryable(err)){
-          q.error = err; e.status = 'pending'; saveDay(again.date); render();
-          scheduleRetry(err);
-          break;
-        }
-        q.error = err; e.status = 'failed'; e.error = errText(err);
-        try { await idbPut('queue', q.id, q); } catch (x){}
-        saveDay(again.date); render(); continue;
-      }
-      if (q.mode === 'label'){
-        const one = `Logged as 1 serving${result.serving ? ` (${result.serving})` : ''}. Change the amount if you had more or less.`;
-        Object.assign(e, {
-          title: clip(result.name, 40),
-          desc: result.serving ? `${result.serving} per serving${result.perContainer ? `, ${plural(result.perContainer, 'serving')} per container` :
-            ''}` : '',
-          items: [result.item],
-          exact: true,
-          reviewed: false,
-          note: [one, result.note, estText(result.item)].filter(Boolean).join(' ')
-        });
-      } else {
-        if (!result.items.length){ e.status = 'failed'; e.error = result.note || 'No food or drink found in that photo.'; delete e.qid; await doneWith(q, again.date); render(); continue; }
-        Object.assign(e, { title: result.title, desc: result.desc, items: result.items, confidence: result.confidence, note: result.note, reviewed: false, exact: false });
-      }
-      e.type = typeOf(e.items);
-      if (e.type !== 'meal') delete e.meal; else e.meal = e.meal || mealFor(new Date(e.t));
-      delete e.status; delete e.error; delete e.qid;
-      await doneWith(q, again.date); qDelay = 45000;
-      const x = sumItems(e.items);
-      toast(`${q.kind === 'photo' ? 'Read your photo' : 'Read'}: ${e.title}, ${fmt(x.kcal)} cal`);
-      if (x.caffeine > 0 && S.settings.caffeine && afterCutoff(e.t)) setTimeout(() => toast(`That has caffeine, and it's after your ${cutoffText()} cutoff.`), 3300);
-      render();
-    }
-  } finally {
+  try { await queueLock(readQueue); }
+  finally {
     qBusy = false;
     if (qAgain){ qAgain = false; processQueue(); }
+  }
+}
+// one copy at a time reads the queue (a Web Lock), and it starts from the queue as stored, so no photo is read twice
+function queueLock(fn){
+  const run = async () => { try { takeQueue((await idbAll('queue')).map(([, v]) => v)); } catch (e){} return fn(); };
+  try { if (navigator.locks && navigator.locks.request) return navigator.locks.request('fuel-log-queue', run); } catch (e){}
+  return fn();
+}
+async function readQueue(){
+  for (const q of [...S.queue]){
+    if (q.error && !retryable(q.error)) continue;
+    if (!S.apiKey || navigator.onLine === false) break;
+    const found = findEntry(q.entryId);
+    if (!found){ await dequeue(q.id); continue; }
+    let result, err = null;
+    try {
+      result = q.mode === 'label' ? await readLabel({ blob: q.blob, caption: q.caption }) : await readMeal({
+        blob: q.kind === 'photo' ? q.blob : null,
+        text: q.kind === 'text' ? q.text : '',
+        caption: q.caption
+      });
+    } catch (e){ err = e && e.kind ? e : { kind: 'api' }; }
+    const again = findEntry(q.entryId);
+    if (!again){ await dequeue(q.id); continue; }
+    const e = again.e;
+    if (err){
+      if (retryable(err)){
+        q.error = err; e.status = 'pending'; saveDay(again.date); render();
+        scheduleRetry(err);
+        break;
+      }
+      q.error = err; e.status = 'failed'; e.error = errText(err);
+      try { await putQ(q); } catch (x){}
+      saveDay(again.date); render(); continue;
+    }
+    if (q.mode === 'label'){
+      const one = `Logged as 1 serving${result.serving ? ` (${result.serving})` : ''}. Change the amount if you had more or less.`;
+      Object.assign(e, {
+        title: clip(result.name, 40),
+        desc: result.serving ? `${result.serving} per serving${result.perContainer ? `, ${plural(result.perContainer, 'serving')} per container` :
+          ''}` : '',
+        items: [result.item],
+        exact: true,
+        reviewed: false,
+        note: [one, result.note, estText(result.item)].filter(Boolean).join(' ')
+      });
+    } else {
+      if (!result.items.length){ e.status = 'failed'; e.error = result.note || 'No food or drink found in that photo.'; delete e.qid; await doneWith(q, again.date); render(); continue; }
+      Object.assign(e, { title: result.title, desc: result.desc, items: result.items, confidence: result.confidence, note: result.note, reviewed: false, exact: false });
+    }
+    e.type = typeOf(e.items);
+    if (e.type !== 'meal') delete e.meal; else e.meal = e.meal || mealFor(new Date(e.t));
+    delete e.status; delete e.error; delete e.qid;
+    await doneWith(q, again.date); qDelay = 45000;
+    const x = sumItems(e.items);
+    toast(`${q.kind === 'photo' ? 'Read your photo' : 'Read'}: ${e.title}, ${fmt(x.kcal)} cal`);
+    if (x.caffeine > 0 && S.settings.caffeine && afterCutoff(e.t)) setTimeout(() => toast(`That has caffeine, and it's after your ${cutoffText()} cutoff.`), 3300);
+    render();
   }
 }
 async function retryQueued(entryId){
@@ -1553,7 +1776,7 @@ async function retryQueued(entryId){
   const f = findEntry(entryId);
   if (!q || !f) return;
   q.error = null; f.e.status = 'pending'; delete f.e.error; saveDay(f.date);
-  try { await idbPut('queue', q.id, q); } catch (e){}
+  try { await putQ(q); } catch (e){}
   render(); processQueue();
 }
 
@@ -1587,7 +1810,7 @@ function takeOut(id){
   removeEntry(id);
   return () => {
     if (findEntry(id)) return;
-    if (q && !S.queue.includes(q)){ S.queue.splice(Math.min(qi, S.queue.length), 0, q); idbPut('queue', q.id, q).catch(failSave); }
+    if (q && !S.queue.includes(q)){ S.queue.splice(Math.min(qi, S.queue.length), 0, q); putQ(q).catch(failSave); }
     addEntry(date, e, true);
     if (q && !(q.error && !retryable(q.error))) processQueue();
   };
@@ -2448,6 +2671,7 @@ function closeSheet(){
   render();
   const back = lastFocus && document.contains(lastFocus) ? lastFocus : lfId ? document.getElementById(lfId) : null; // render() rebuilds the page, so find the opener again by id
   if (back) back.focus({ preventScroll: true }); else document.getElementById('tab-' + S.tab).focus({ preventScroll: true });
+  clearTimeout(syncT); syncT = setTimeout(syncNow, 0); // what other copies saved while the sheet was open
 }
 // ✕ or Esc. A read not added yet (Check it over, a label's servings) or a photo not sent yet can come back with Undo.
 function dismissSheet(){
@@ -3194,7 +3418,8 @@ function normEntry(e, date){
   return o;
 }
 function hash32(str){ let h = 0x811c9dc5; for (let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); }
-function restoreText(text){
+// says whether the backup could be read; the result shows only once everything is stored
+async function restoreText(text){
   if (S.readOnly){ toast(RO_MSG); return false; }
   let o;
   try { o = JSON.parse(String(text || '').trim()); } catch (e){ toast("That doesn't look like a Fuel Log backup."); return false; }
@@ -3220,8 +3445,11 @@ function restoreText(text){
     }
   }
   let nd = 0, ne = 0;
+  const days = [], writes = [];
   // ids already anywhere in the log: an entry moved to another day since the backup must not come back a second time
   const have = new Set();
+  toast('Restoring…');
+  try { for (const [, v] of await idbAll('days')) if (v && Array.isArray(v.entries)) for (const e of v.entries) if (isObj(e)) have.add(e.id); } catch (e){}
   for (const d of S.days.values()) for (const e of d.entries) have.add(e.id);
   for (const [date, g] of groups){
     const mine = S.days.get(date);
@@ -3231,8 +3459,9 @@ function restoreText(text){
     const day = dayOf(date);
     day.entries.push(...add); day.entries.sort((a, b) => a.t - b.t);
     if (g.train != null && day.train == null) day.train = g.train;
-    ne += add.length; saveDay(date);
+    ne += add.length; days.push(date);
   }
+  writes.push(saveDays(days));
   let nsv = 0, over = 0, badSaved = 0, badFoods = 0;
   if (Array.isArray(o.saved)){
     const have = new Set(S.saved.map(m => m.id));
@@ -3242,26 +3471,30 @@ function restoreText(text){
       const before = S.saved.length;
       S.saved = [...S.saved, ...add].slice(0, 60);
       nsv = S.saved.length - before; over = add.length - nsv;
-      if (nsv) saveKV('saved', S.saved);
+      if (nsv) writes.push(saveKV('saved', S.saved));
     }
   }
   if (Array.isArray(o.sbImported)){
     const add = o.sbImported.filter(x => typeof x === 'string' && !S.sbImported.includes(x));
     if (add.length){
       S.sbImported = [...S.sbImported, ...add].slice(-500);
-      saveKV('sbImported', S.sbImported);
+      writes.push(saveKV('sbImported', S.sbImported));
     }
-    }
+  }
   if (o.foods && typeof o.foods === 'object'){
     let n = 0;
     badFoods = Object.entries(o.foods).filter(([k, f]) => !SAFE_KEY(k) || !isObj(f)).length;
     for (const [k, f] of Object.entries(normFoods(o.foods))) if (!Object.prototype.hasOwnProperty.call(S.foods, k)){ S.foods[k] = f; n++; }
-    if (n) saveKV('foods', S.foods);
+    if (n) writes.push(saveKV('foods', S.foods));
   }
-  if (o.settings && (o.settingsSaved || o.kind === 'fuel-log-backup') && !S.meta.settingsSaved){ S.settings = mergeSettings(o.settings); saveSettings(); }
+  if (o.settings && (o.settingsSaved || o.kind === 'fuel-log-backup') && !S.meta.settingsSaved){ S.settings = mergeSettings(o.settings); writes.push(saveSettings()); }
   let key = false;
-  if (typeof o.apiKey === 'string' && o.apiKey.trim() && !S.apiKey){ S.apiKey = o.apiKey; saveKV('secret', S.apiKey); key = true; }
-  S.meta.moveDone = true; saveMeta();
+  if (typeof o.apiKey === 'string' && o.apiKey.trim() && !S.apiKey){ S.apiKey = o.apiKey; writes.push(saveKV('secret', S.apiKey)); key = true; }
+  S.meta.moveDone = true; writes.push(saveMeta());
+  if (!(await Promise.all(writes)).every(Boolean)){
+    toast("The restore didn't finish: this phone couldn't save all of it. Check that the browser isn't in private mode and that the phone has free space, then restore the backup again.");
+    render(); return false;
+  }
   const msg = ne ? `Restored ${plural(ne, 'entry', 'entries')}${nd ? ` across ${plural(nd, 'new day')}` : ''}${nsv ? `, plus ${plural(nsv, 'one-tap meal')}` : ''}${key ? ', plus your API key' : ''}.`
     : nsv ? `Added ${plural(nsv, 'one-tap meal')}${key ? ' and your API key' : ''}.`
     : key ? 'Added your API key. Your log was already here.'
@@ -3830,7 +4063,7 @@ async function ibGoogle(){
 async function ibRedirect(){
   if (!fb) return;
   IB.busy = true; IB.err = ''; render();
-  try { S.inboxOn = true; await idbPut('kv', 'inboxOn', true); await fb.au.signInWithRedirect(fb.auth, new fb.au.GoogleAuthProvider()); }
+  try { S.inboxOn = true; kvBase.set('inboxOn', true); await wrote(idbPut('kv', 'inboxOn', true)); post('kv', 'inboxOn'); await fb.au.signInWithRedirect(fb.auth, new fb.au.GoogleAuthProvider()); }
   catch (e){ IB.busy = false; IB.err = ibMessage(e); ibSetOn(!!IB.user); render(); }
 }
 async function ibEmail(){
@@ -4222,7 +4455,7 @@ document.addEventListener('click', ev => {
     case 'dropKey':
       if (S.confirmDrop !== 'key'){ S.confirmDrop = 'key'; render(); break; } S.confirmDrop = null;
       S.apiKey = '';
-      idbDel('kv', 'secret').catch(() => {});
+      delKV('secret');
       S.keyStatus = 'Key removed from this phone.';
       render();
       break;
@@ -4382,7 +4615,7 @@ document.addEventListener('click', ev => {
     case 'ibCheck': ibRead(true); break;
     case 'ibSignOut': if (fb) fb.au.signOut(fb.auth).then(() => toast('Signed out of the Supper Board inbox'), () => toast("Couldn't sign out. Try again.")); break;
     case 'sbDiscard': { const it = S.sbQ.shift(); if (it) onSupperBoardDiscarded(it.p.id, it.source); sbNext(); toast('Discarded', it ? () => sbUndo(it) : null); break; }
-    case 'pasteRestore': { const t = ($('#pasteBox') || {}).value || S.pasteText; if (restoreText(t)){ S.pasteOpen = false; S.pasteText = ''; render(); } break; }
+    case 'pasteRestore': { const t = ($('#pasteBox') || {}).value || S.pasteText; restoreText(t).then(ok => { if (ok){ S.pasteOpen = false; S.pasteText = ''; render(); } }); break; }
     case 'undo': { const u = S.undo; toastHide(); if (u) u(); break; }
   }
 });
@@ -4499,9 +4732,10 @@ if (document.fonts && document.fonts.ready) document.fonts.ready.then(scrollHint
 document.addEventListener('toggle', ev => { if (ev.target.id === 'helper') S.helperOpen = ev.target.open; }, true);
 document.addEventListener('visibilitychange', () => {
   if (document.visibilityState === 'hidden') return;
-  rollDay();
+  rollDay(); markStale('all');
   render(); processQueue(); ibWake();
 });
+window.addEventListener('focus', () => markStale('all'));
 window.addEventListener('online', () => { qDelay = 45000; S.queue.forEach(q => { if (q.error && q.error.kind === 'offline') q.error = null; }); render(); processQueue(); ibWake(); });
 window.addEventListener('offline', () => render());
 
@@ -4511,6 +4745,7 @@ window.addEventListener('offline', () => render());
 (async () => {
   readCalOffer();
   const loaded = await loadLog(); // if it fails, render shows the read-only screen (no toast: the screen says what to do)
+  stale.days.clear(); stale.kv.clear(); stale.queue = false; syncReady = loaded;
   render();
   try { if (loaded && !S.meta.persistAsked && navigator.storage && navigator.storage.persist){ S.meta.persistAsked = true; saveMeta(); navigator.storage.persist(); } } catch (e){}
   if ('serviceWorker' in navigator && window.isSecureContext && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').then(watchVersion, () => {});
