@@ -670,6 +670,7 @@ const DTYPES = [
   ['beer', 'Beer', 0], ['wine', 'Wine', 0], ['spirit', 'Spirits', 0], ['cocktail', 'Cocktails', 0], ['seltzer', 'Hard seltzer', 0],
 ];
 const HYD = Object.fromEntries(DTYPES.map(d => [d[0], d[2]]));
+const hydOf = dt => typeof dt === 'string' && Object.prototype.hasOwnProperty.call(HYD, dt) ? HYD[dt] : null; // 'constructor' isn't a drink type
 const DRINKS = [
   { name: 'Coffee, black', portion: '12 oz', dtype: 'coffee', ml: 355, caffeine: 140, kcal: 5 },
   { name: 'Latte', portion: '12 oz, whole milk', dtype: 'coffee', ml: 355, caffeine: 75, kcal: 190, protein: 10, carbs: 15, fat: 10, sugar: 15, sodium: 140 },
@@ -860,20 +861,27 @@ async function loadAll(){
 // entries stored under a day that isn't a real date move to the day of their time (else today); entries with no usable time get noon
 // of their day. Nothing is dropped: a bad day is deleted only after its entries are saved under the real one.
 async function repairDays(bad){
-  const touched = new Set(), num = t => typeof t === 'string' && t.trim() ? Number(t) : t;
-  const strId = e => typeof e.id === 'number' && Number.isFinite(e.id) ? (e.id = String(e.id), true) : false;
+  const touched = new Set(), num = t => typeof t === 'string' && t.trim() ? Number(t) : t, isEnt = e => isObj(e);
+  // an id that isn't usable gets the one a restore gives it (from day, time and title), with -2, -3… if the log already has that one
+  const ids = new Set([...S.days.values(), ...bad.map(([, v]) => v)].flatMap(d => d.entries.filter(isEnt).map(e => e.id)).filter(goodId).map(String));
+  const fixId = (e, date, t0) => {
+    if (typeof e.id === 'string' && e.id) return false;
+    if (goodId(e.id)) e.id = String(e.id);
+    else { const base = stableId(date, typeof t0 === 'number' && Number.isFinite(t0) ? t0 : e.t, e.title); let id = base; for (let n = 2; ids.has(id); n++) id = base + '-' + n; e.id = id; }
+    ids.add(e.id); return true;
+  };
   for (const [, v] of bad) for (const e of v.entries){
-    if (!e || typeof e !== 'object') continue;
-    strId(e);
-    e.t = num(e.t);
-    const date = dayForT(e.t);
+    if (!isEnt(e)) continue;
+    const t0 = e.t = num(e.t), date = dayForT(e.t);
     if (!goodT(e.t)) e.t = noonOf(date);
+    fixId(e, date, t0);
     dayOf(date).entries.push(e); touched.add(date);
   }
   for (const [date, d] of S.days) for (const e of d.entries){
-    if (!e || typeof e !== 'object') continue;
-    if (strId(e)) touched.add(date);
-    if (!goodT(e.t)){ e.t = num(e.t); if (!goodT(e.t)) e.t = noonOf(date); touched.add(date); }
+    if (!isEnt(e)) continue;
+    const t0 = num(e.t);
+    if (!goodT(e.t)){ e.t = t0; if (!goodT(e.t)) e.t = noonOf(date); touched.add(date); }
+    if (fixId(e, date, t0)) touched.add(date);
   }
   if (!touched.size && !bad.length) return;
   const saved = await Promise.all([...touched].map(date => { S.days.get(date).entries.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0)); return saveDay(date); }));
@@ -967,13 +975,27 @@ const ITEM_NUM = [...NUTR, 'ml', 'std'];
 const toNum = v => { const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(x) ? x : 0; };
 const okNum = (k, v) => typeof v === 'number' && v >= 0 && v <= NUM_MAX[k];
 const fixNum = (k, v) => okNum(k, v) ? v : Math.min(NUM_MAX[k], Math.max(0, toNum(v)));
+// text fields: a number becomes its text, any other value that isn't text is dropped (missing or null stays as it was)
+const fixText = (o, keys) => { for (const k of keys) if (o[k] != null && typeof o[k] !== 'string'){ if (typeof o[k] === 'number') o[k] = String(o[k]); else delete o[k]; } };
+const fixFlags = (o, keys) => { for (const k of keys) if (o[k] != null && typeof o[k] !== 'boolean') delete o[k]; }; // true/false only
+// an item kind that isn't one of the three follows its entry's type, so editing the entry doesn't turn a meal into a drink
+const KINDS = ['food', 'drink', 'water'];
+const fixKinds = (items, type) => { for (const it of items) if ('kind' in it && !KINDS.includes(it.kind)) it.kind = type === 'meal' ? 'food' : type; };
+// an id the app can find again: text that isn't empty, or a number (stored as text). Any other id gets one from day, time and title.
+const goodId = v => (typeof v === 'string' && v !== '') || (typeof v === 'number' && Number.isFinite(v));
+const stableId = (date, t, title) => 'r' + hash32(date + '|' + t + '|' + (typeof title === 'string' ? title : ''));
 function normItem(it){
   const c = { ...it };
   for (const k of ITEM_NUM) if (k in c) c[k] = fixNum(k, c[k]);
   const MM = LIMITS.mult.max;
   if ('mult' in c && !(typeof c.mult === 'number' && c.mult > 0 && c.mult <= MM)){ const m = Math.min(MM, toNum(c.mult)); if (m > 0) c.mult = m; else delete c.mult; }
-  if (typeof c.name !== 'string') c.name = c.name == null ? 'Item' : String(c.name);
-  if (c.portion != null && typeof c.portion !== 'string') c.portion = String(c.portion);
+  if (typeof c.name !== 'string') c.name = typeof c.name === 'number' ? String(c.name) : 'Item';
+  fixText(c, ['portion', 'dtype']);
+  fixFlags(c, ['alcohol', 'exact', 'mine']);
+  if ('est' in c && !(Array.isArray(c.est) && c.est.every(x => typeof x === 'string'))){
+    const est = Array.isArray(c.est) ? c.est.filter(x => typeof x === 'string') : [];
+    if (est.length) c.est = est; else delete c.est;
+  }
   return c;
 }
 const normItems = items => Array.isArray(items) ? items.filter(isObj).map(normItem) : [];
@@ -986,7 +1008,9 @@ function normSaved(m){
   if (typeof o.title !== 'string' || !o.title.trim()) o.title = typeof m.title === 'number' ? String(m.title) : o.items[0] ? o.items[0].name : 'One-tap meal';
   if (typeof o.id !== 'string' || !o.id) o.id = typeof m.id === 'number' && Number.isFinite(m.id) ? String(m.id) : 's' + hash32(o.title + '|' + JSON.stringify(o.items));
   if (!['meal', 'drink', 'water'].includes(o.type)) o.type = o.items.length ? typeOf(o.items) : 'meal';
-  if (o.desc != null && typeof o.desc !== 'string') o.desc = String(o.desc);
+  fixKinds(o.items, o.type);
+  fixText(o, ['desc', 'caption']);
+  fixFlags(o, ['exact']);
   return o;
 }
 function normSavedList(list){ const seen = new Set(); return (Array.isArray(list) ? list : []).map(normSaved).filter(m => m && !seen.has(m.id) && seen.add(m.id)); }
@@ -1015,7 +1039,7 @@ function eff(it){
 function hydration(it){
   if (it.kind === 'water') return eff(it).ml;
   if (it.kind !== 'drink' || !S.settings.countDrinks || it.alcohol) return 0;
-  return eff(it).ml * (HYD[it.dtype] == null ? .9 : HYD[it.dtype]);
+  return eff(it).ml * (hydOf(it.dtype) == null ? .9 : hydOf(it.dtype));
 }
 function sumItems(items){
   const t = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0, caffeine: 0, water: 0, plain: 0, fromDrinks: 0, drinks: 0, alc: 0, std: 0 };
@@ -1245,8 +1269,8 @@ function cleanItem(raw, exact){
   const it = raw && typeof raw === 'object' ? raw : {};
   const kind = ['food', 'drink', 'water'].includes(it.kind) ? it.kind : 'food';
   const nm = (v, n) => clip(v, n);
-  const dt = kind === 'drink' ? (HYD[it.drink_type] != null ? it.drink_type : 'other') : kind === 'water' ? (it.drink_type === 'sparkling' ? 'sparkling' : 'water') : undefined;
-  const alcohol = kind === 'drink' && (it.alcohol === true || HYD[dt] === 0);
+  const dt = kind === 'drink' ? (hydOf(it.drink_type) != null ? it.drink_type : 'other') : kind === 'water' ? (it.drink_type === 'sparkling' ? 'sparkling' : 'water') : undefined;
+  const alcohol = kind === 'drink' && (it.alcohol === true || hydOf(dt) === 0);
   const o = { name: nm(it.name, 80) || 'Item', portion: nm(it.portion, 60), kind, ml: kind === 'food' ? 0 : Math.round(num(it.ml)), alcohol,
     std: alcohol ? Math.round(num(it.std_drinks) * 10) / 10 : 0, caffeine: Math.round(num(it.caffeine_mg)),
     kcal: kind === 'water' ? 0 : exact ? round1(num(it.kcal)) : Math.round(num(it.kcal) / 5) * 5, protein: round1(num(it.protein)), carbs: round1(num(it.carbs)), fat: round1(num(it.fat)),
@@ -3111,11 +3135,16 @@ async function saveBackupFile(){
 function normEntry(e, date){
   const o = { ...e };
   o.items = normItems(e.items);
-  if (!['meal', 'drink', 'water'].includes(o.type)) o.type = o.items.length && o.items.every(it => ['food', 'drink', 'water'].includes(it.kind)) ? typeOf(o.items) : 'meal';
+  if (!['meal', 'drink', 'water'].includes(o.type)) o.type = o.items.length && o.items.every(it => KINDS.includes(it.kind)) ? typeOf(o.items) : 'meal';
+  fixKinds(o.items, o.type);
   if (o.type === 'meal' && !MEALS.some(([k]) => k === o.meal)) o.meal = 'snack';
+  else if (o.type !== 'meal' && 'meal' in o && !MEALS.some(([k]) => k === o.meal)) delete o.meal;
   const t = typeof o.t === 'string' && o.t.trim() ? Number(o.t) : o.t;
   o.t = goodT(t) ? t : noonOf(date);
-  if (typeof o.title !== 'string') o.title = o.items[0] ? o.items[0].name : 'Entry';
+  if (typeof o.title !== 'string') o.title = typeof o.title === 'number' ? String(o.title) : o.items[0] ? o.items[0].name : 'Entry';
+  fixText(o, ['desc', 'caption', 'note', 'src', 'sbId']);
+  fixFlags(o, ['exact', 'reviewed']);
+  delete o.status; // an unfinished read (status text) never gets here; any other status is junk
   if ('confidence' in o && !['high', 'medium', 'low'].includes(o.confidence)) o.confidence = 'medium';
   return o;
 }
@@ -3134,13 +3163,13 @@ function restoreText(text){
     if (good){ const g = grp(d.date); if (typeof d.train === 'boolean' && g.train == null) g.train = d.train; }
     for (const e of d.entries){
       if (!e || typeof e !== 'object' || Array.isArray(e)){ bad++; continue; }
-      if (e.status) continue; // an unfinished read waiting in the queue: not part of the log
+      if (typeof e.status === 'string' && e.status) continue; // an unfinished read waiting in the queue: not part of the log
       const k = good ? d.date : dayForT(e.t), c = { ...e };
-      if (typeof c.id === 'number') c.id = Number.isFinite(c.id) ? String(c.id) : null;
+      if (typeof c.id === 'number' && Number.isFinite(c.id)) c.id = String(c.id);
       if (!Array.isArray(c.items)) c.items = [];
-      if (c.id == null || c.id === ''){ // no id: a stable one from date + time + title, so restoring the same backup twice adds nothing new
+      if (!goodId(c.id)){ // no usable id: a stable one from date + time + title, so restoring the same backup twice adds nothing new
         if (typeof c.t !== 'number' || !Number.isFinite(c.t)){ bad++; continue; }
-        c.id = 'r' + hash32(k + '|' + c.t + '|' + (typeof c.title === 'string' ? c.title : ''));
+        c.id = stableId(k, c.t, c.title);
       }
       grp(k).entries.push(normEntry(c, k));
     }
@@ -3159,17 +3188,18 @@ function restoreText(text){
     if (g.train != null && day.train == null) day.train = g.train;
     ne += add.length; saveDay(date);
   }
-  let nsv = 0;
+  let nsv = 0, over = 0, badSaved = 0, badFoods = 0;
   if (Array.isArray(o.saved)){
     const have = new Set(S.saved.map(m => m.id));
+    badSaved = o.saved.filter(m => !isObj(m)).length;
     const add = normSavedList(o.saved).filter(m => !have.has(m.id));
     if (add.length){
       const before = S.saved.length;
       S.saved = [...S.saved, ...add].slice(0, 60);
-      nsv = S.saved.length - before;
-      saveKV('saved', S.saved);
+      nsv = S.saved.length - before; over = add.length - nsv;
+      if (nsv) saveKV('saved', S.saved);
     }
-    }
+  }
   if (Array.isArray(o.sbImported)){
     const add = o.sbImported.filter(x => typeof x === 'string' && !S.sbImported.includes(x));
     if (add.length){
@@ -3179,6 +3209,7 @@ function restoreText(text){
     }
   if (o.foods && typeof o.foods === 'object'){
     let n = 0;
+    badFoods = Object.entries(o.foods).filter(([k, f]) => !SAFE_KEY(k) || !isObj(f)).length;
     for (const [k, f] of Object.entries(normFoods(o.foods))) if (!Object.prototype.hasOwnProperty.call(S.foods, k)){ S.foods[k] = f; n++; }
     if (n) saveKV('foods', S.foods);
   }
@@ -3189,8 +3220,11 @@ function restoreText(text){
   const msg = ne ? `Restored ${plural(ne, 'entry', 'entries')}${nd ? ` across ${plural(nd, 'new day')}` : ''}${nsv ? `, plus ${plural(nsv, 'one-tap meal')}` : ''}${key ? ', plus your API key' : ''}.`
     : nsv ? `Added ${plural(nsv, 'one-tap meal')}${key ? ' and your API key' : ''}.`
     : key ? 'Added your API key. Your log was already here.'
+    : over ? 'Your log was already here.'
     : 'Nothing new to add. This phone already has all of it.';
-  toast(bad ? msg + ` ${plural(bad, 'entry', 'entries')} couldn't be read.` : msg);
+  const unread = [bad && plural(bad, 'entry', 'entries'), badSaved && plural(badSaved, 'one-tap meal'), badFoods && plural(badFoods, 'remembered food')].filter(Boolean);
+  toast(msg + (over ? ` ${plural(over, 'one-tap meal')} not added (limit 60).` : '') +
+    (unread.length ? ` ${unread.length > 1 ? unread.slice(0, -1).join(', ') + ' and ' + unread[unread.length - 1] : unread[0]} couldn't be read.` : ''));
   render(); processQueue();
   return true;
 }
