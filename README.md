@@ -34,11 +34,13 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - Calorie checks:
     - If the calories are empty or less than the alcohol alone has (7 cal a gram, about 180 for that IPA), it says so and offers "Use N cal": the alcohol plus typical carbs when the name says beer, cider or wine (about 255 for that IPA), or the alcohol alone for anything else, and it says which.
     - Typed calories are also checked against the protein, carbs and fat (4, 4 and 9 cal a gram, plus 7 for alcohol): when they differ by more than 35% and more than 50 cal it asks and offers "Use N cal".
+    - An entry logged with "Use N cal" is an estimate, not exact: its row says "estimate", and the item editor says which numbers were estimated ("Estimated: calories, carbs.").
     - With some macro boxes left blank it asks only when the macros alone come to more than the calories; with none typed it doesn't check.
     - Everything that looks off is listed in one message, and one more tap of Add logs what you typed.
   - Item editor:
     - Changing a drink's volume changes its standard drinks to match (same strength), and a portion that only said the old amount says the new one.
-    - The ¼ … 2× chips scale what you logged (the sheet says so); "Other" opens a box for any amount (¾, 2 1/2, 2.5 or 3, up to 1,000×), and the chip then shows it, like ¾.
+    - The ¼ … 2× chips scale what you logged (the sheet says so); "Other" opens a box for any amount from ⅛ to 1,000× (¾, 2 1/2, 2.5 or 3), and the chip then shows it, like ¾.
+      Less than ⅛ is refused ("At least ⅛ of the item"); for less, change the item's numbers.
     - An item with no portion text and a size chip reads like "½ of the item" or "2 × the item"; with portion text, like "1 cup × 2".
     - "Fix it" (type what's off, like "I also had a cookie") changes only what you mention: Claude sees every number of each item, and items it says are unchanged stay exactly as they were, label numbers and decimals included.
     - An exact label item stays exact; the entry as a whole is marked exact only if nothing new was added or changed.
@@ -58,12 +60,20 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
     - Tap Dinner for a late dinner (at its usual time) or Today for a snack now, and the meal and time follow the day you pick.
     - A quick snap (no questions asked) in that window goes on yesterday as a snack at 11:59 PM too, and the message says so.
 - **Number limits.** One table of limits covers every box that takes a number.
+  - The limits are on what an item logs: its numbers times its size (2×, 15 servings, 1,000×), so a 220 cal cottage cheese at 1,000× counts as 220,000 cal.
   - A plausible but unusual amount asks for a second tap before it's logged or saved ("That's a lot — 6,000 cal? Tap Add again to log it."):
-    - Over 5,000 cal, 500 g of protein, carbs, fat or sugar, 200 g fiber, 20,000 mg sodium, 1,000 mg caffeine, 5 L or 20 standard drinks for one item.
-    - This applies in Add food and the item editor (the editor asks only about items whose numbers you changed, and about Claude's estimate of a Supper Board meal), and on Supper Board's Add (20 servings at 608 cal is 12,160 cal).
+    - Over 5,000 cal, 500 g of protein, carbs, fat or sugar, 200 g fiber, 20,000 mg sodium, 1,000 mg caffeine, 5 L or 20 standard drinks for one item,
+      or a size over 10× (so a "15" typed for "1.5" asks "That's a lot — 15 × Cottage cheese (3,300 cal)?", and 15 label servings ask too).
+    - This applies in Add food, label servings, Supper Board's Add (20 servings at 608 cal is 12,160 cal) and the item editor. The editor asks about a new
+      entry's items and about items whose numbers or size you changed, so renaming an entry never asks.
+    - One tap, Recent, Repeat yesterday, Copy and the coach's "Log this" ask with a message; a second tap of the same button within 10 seconds logs it.
   - An impossible amount is refused with a message:
     - Over 150,000 cal; 50,000 g of protein, carbs, fat or sugar; 5,000 g fiber; 200,000 mg sodium; 20,000 mg caffeine; or 50 L for one item (so a typed 10,000,000 cal never reaches Today or Stats).
+    - That includes the size: the item editor's chips and Other box refuse a size that logs over a limit ("1,000 × Cottage cheese logs 220,000 cal…"),
+      100 label servings of a 2,000 cal bar are refused, and One tap, Recent, Repeat and Copy don't add a copy over a limit.
     - Claude's reads are held to the same caps.
+    - Entries already saved over a limit (from an older version or a backup) are kept as they were; they open and save, and only a change to
+      their numbers or size is checked.
   - One drink or water typed in Add food or Water stops at 5 L, label servings at 100, Supper Board servings at 20.
   - Settings targets:
     - Calories 800 to 8,000, protein up to 500 g, carbs up to 1,000 g, fat up to 400 g, fiber up to 1,000 g, sugar 2,000 g, sodium 50,000 mg.

@@ -637,17 +637,19 @@ const NUTR_KIND = { kcal: 'kcal', protein: 'g', carbs: 'g', fat: 'g', fiber: 'g'
 // ===== number limits: the one table every screen and restore use.
 // warn: plausible but unusual, so the screen asks for a second tap. max: impossible, so the screen refuses it.
 // Restore and load keep everything up to max, and each max is at least the most any screen can save:
-// item: per 1× of one item. The biggest a screen saves is a 20-serving Supper Board meal with its add-on: (5,000 + 500 × 4) × 20 = 140,000 cal,
-// (1,000 + 500) × 20 = 30,000 g protein. Typed boxes and Claude's reads stop at max.
-// servings: a label's typed servings (it becomes the item's multiplier); mult: any item's multiplier, kept on restore.
+// item: what one item logs, its numbers × its size (eff); every screen checks it with overLogged. Restore caps each 1× number at max and
+// the size at mult.max, so it keeps anything a screen saves. The biggest a screen saves is a 20-serving Supper Board meal with its add-on:
+// (5,000 + 500 × 4) × 20 = 140,000 cal, (1,000 + 500) × 20 = 30,000 g protein. Typed boxes and Claude's reads stop at max.
+// servings: a label's typed servings (it becomes the item's size). mult: any item's size. The editor's Other box takes min..max;
+// over warn (a 15 typed for 1.5) asks once.
 // drinkMl: one drink or water typed in Add food or Water. sb: what a Supper Board payload may carry (docs/fuel-log-handoff.md).
 // target: Settings and the target helper. Saving refuses outside min..max; restore keeps anything in keep (wider, for older versions).
 const LIMITS = {
   item: { kcal: { warn: 5000, max: 150000 }, protein: { warn: 500, max: 50000 }, carbs: { warn: 500, max: 50000 }, fat: { warn: 500, max: 50000 },
     fiber: { warn: 200, max: 5000 }, sugar: { warn: 500, max: 50000 }, sodium: { warn: 20000, max: 200000 }, caffeine: { warn: 1000, max: 20000 },
     ml: { warn: 5000, max: 50000 }, std: { warn: 20, max: 500 } },
-  servings: { warn: 20, max: 100 },
-  mult: { max: 1000 },
+  servings: { max: 100 },
+  mult: { min: 0.125, warn: 10, max: 1000 },
   drinkMl: { max: 5000 },
   abv: { min: 0.5, max: 95 },
   sb: { servings: 20, kcal: 5000, grams: 1000, addOn: 500, recipeServings: 1000 },
@@ -669,6 +671,24 @@ function overLimit(o, keys){
   const v = k => Math.max(0, +o[k] || 0), L = k => LIMITS.item[k];
   const m = keys.find(k => L(k) && v(k) > L(k).max); if (m) return { k: m, v: v(m), max: true };
   const w = keys.find(k => L(k) && v(k) > L(k).warn); return w ? { k: w, v: v(w) } : null;
+}
+// The one check on what an item logs: its numbers × its size (eff), and the size itself. Over a max in LIMITS.item or LIMITS.mult:
+// { k, v, max: true } (refused); over a warn level: { k, v } (asked once); else null. k is 'mult' for the size.
+function overLogged(it){
+  const m = +it.mult > 0 ? +it.mult : 1, M = LIMITS.mult, o = overLimit(eff(it), ITEM_NUM);
+  if (m > M.max) return { k: 'mult', v: m, max: true };
+  return o || (m > M.warn ? { k: 'mult', v: m } : null);
+}
+const sizeText = (it, m) => `${fmt1(m)} × ${it.name || 'the item'} (${fmt(eff(it).kcal)} cal)`;
+// why an item can't be logged (o from overLogged, with max), and the question asked once for one over a warn level
+const loggedMax = (it, o) => o.k === 'mult' ? `At most ${fmt(LIMITS.mult.max)}× of one item. Check the amount.` : +it.mult > 0 && +it.mult !== 1 ?
+  `${fmt1(+it.mult)} × ${it.name || 'the item'} logs ${limText(o.k, o.v)}. Over ${limText(o.k, LIMITS.item[o.k].max)} for one item can't be right. ` +
+  'Check the amount.' : overMax(o.k);
+const loggedAsk = (it, o) => `That's a lot — ${o.k === 'mult' ? sizeText(it, o.v) : limText(o.k, o.v)}?`;
+// the first item of a list over a max or warn level: { it, o }, max ones first; null when all are fine
+function overLoggedAll(items){
+  const all = (items || []).map(it => ({ it, o: overLogged(it) })).filter(x => x.o);
+  return all.find(x => x.o.max) || all[0] || null;
 }
 // a nutrient or volume box (the manual numbers, the item editor): its own unit, k only for calories, volume converted to ml
 const nutrIn = (k, text) => k === 'ml' ? amountIn(text, 'vol', 'ml') : amountIn(text, NUTR_KIND[k] || 'num');
@@ -705,8 +725,8 @@ function typedChecks(it, ml, abv, typed){
       `No calories typed, but the protein, carbs${and} add up to about ${fmt(fromM)} cal.`);
     out.use = { kcal: fromM, carbs: 0, note: `That's from the protein, carbs${and}.` };
   }
-  const big = overLimit(it, ITEM_NUM);
-  if (big) out.text.push(`That's a lot — ${limText(big.k, big.v)}?`);
+  const big = overLogged(it);
+  if (big) out.text.push(loggedAsk(it, big));
   return out;
 }
 const hydOf = dt => typeof dt === 'string' && Object.prototype.hasOwnProperty.call(HYD, dt) ? HYD[dt] : null; // 'constructor' isn't a drink type
@@ -1589,7 +1609,7 @@ async function readLabel({ blob, caption, signal }){
   return { name: item.name, serving: item.portion, perContainer: num(r.servings_per_container), item, note: String(r.note || '').slice(0, 200) };
 }
 const EST_WORD = { kcal: 'calories', protein: 'protein', carbs: 'carbs', fat: 'fat', fiber: 'fiber', sugar: 'sugar', sodium: 'sodium', caffeine: 'caffeine', ml: 'volume' };
-const estText = it => Array.isArray(it.est) && it.est.length ? `Not on the label, estimated: ${it.est.map(k => EST_WORD[k] || k).join(', ')}.` : '';
+const estText = it => Array.isArray(it.est) && it.est.length ? `${it.exact ? 'Not on the label, estimated' : 'Estimated'}: ${it.est.map(k => EST_WORD[k] || k).join(', ')}.` : '';
 // Claude sees every field of each item and says which original each returned item is. Items it didn't change keep their original
 // object (exact flags and unrounded numbers included); only new or changed items are cleaned and rounded.
 const FIX_KEYS = ['name', 'portion', 'kind', 'drink_type', 'ml', 'alcohol', 'std_drinks', 'caffeine_mg', 'kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium_mg'];
@@ -1847,6 +1867,16 @@ function addEntry(date, e, quiet){
   }
   render();
   return e;
+}
+// One tap, Recent, Repeat, copies and the coach's picks log in one tap, so they get the one check on logged amounts here: over a max
+// it's refused; over a warn level the first tap asks and a second tap of the same button within 10 seconds logs it. True when it can be logged.
+let tapAsk = null;
+function tapCheck(items, key){
+  const big = overLoggedAll(items);
+  if (!big) return true;
+  if (big.o.max){ toast(`Not added. ${loggedMax(big.it, big.o)}`); return false; }
+  if (tapAsk && tapAsk.key === key && Date.now() - tapAsk.at < 10000){ tapAsk = null; return true; }
+  tapAsk = { key, at: Date.now() }; toast(`${loggedAsk(big.it, big.o)} Tap it again to log it.`); return false;
 }
 function removeEntry(id){
   const f = findEntry(id); if (!f) return;
@@ -2186,8 +2216,8 @@ function entryRow(e){
   const tags = [];
   if (e.reviewed === false) tags.push('<span class="tag tcheck">check</span>');
   else if (e.exact) tags.push('<span class="tag exact">exact</span>');
-  else if (e.src === 'photo' || e.src === 'text') tags.push('<span class="tag">estimate</span>');
   else if (e.src === 'supperboard') tags.push('<span class="tag">Supper Board</span>');
+  else if (e.src === 'photo' || e.src === 'text' || e.items.some(it => Array.isArray(it.est) && it.est.length)) tags.push('<span class="tag">estimate</span>');
   const extra = [];
   if (x.caffeine) extra.push(`${fmt(x.caffeine)} mg caffeine`);
   if (x.std) extra.push(`${fmt1(x.std)} standard ${x.std === 1 ? 'drink' : 'drinks'}`);
@@ -2907,6 +2937,7 @@ function openExistingEdit(id){
   const e = f.e;
   if (e.status === 'pending' || e.status === 'failed'){ openSheet({ kind: 'failed', id }); return; }
   openSheet({ kind: 'edit', isNew: false, entryId: id, date: f.date, time: hhmm(e.t), date0: f.date, time0: hhmm(e.t), editing: -1, fix: '', busy: false, fixError: '', confirmDel: false,
+    orig: e.items.map(amtSig),
     draft: {
       title: e.title,
       desc: e.desc || '',
@@ -2928,16 +2959,18 @@ function fieldErr(t, on){
   if (on && !e){ e = document.createElement('span'); e.className = 'ferr'; e.setAttribute('role', 'alert'); t.parentNode.appendChild(e); }
   if (e){ if (on) e.textContent = nutrCheck(t.dataset.f, t.value.trim()).err || 'Not a number. Try 12 or 1/2.'; else e.remove(); }
 }
+// an item's numbers and size, to tell which items an edit changed
+const amtSig = it => JSON.stringify([...ITEM_NUM.map(k => +it[k] || 0), +it.mult > 0 ? +it.mult : 1]);
 function saveEdit(){
   const R = S.sheet, d = R.draft;
   if (!d.items.length) return;
   const bad = [...document.querySelectorAll('#sheet input[data-f]')].filter(t => t.dataset.f !== 'name' && t.dataset.f !== 'portion' && t.dataset.f !== 'remember' && numBad(t));
   if (bad.length){ bad.forEach(t => fieldErr(t, true)); bad[0].focus(); toast("One of the numbers can't be read. Fix it first."); return; }
-  const over = d.items.map(it => overLimit(it, ITEM_NUM)), huge = over.find(o => o && o.max);
-  if (huge){ toast(overMax(huge.k)); return; }
-  const big = over.find((o, i) => o && (d.items[i].edited || R.sb)), sig = JSON.stringify(d.items.map(it => ITEM_NUM.map(k => it[k])));
+  // what this sheet set (a new entry's items; an open entry's items whose numbers or size changed) gets the one check on logged amounts
+  const big = overLoggedAll(d.items.filter(it => R.isNew || !(R.orig || []).includes(amtSig(it)))), sig = JSON.stringify(d.items.map(amtSig));
+  if (big && big.o.max){ R.bigOk = ''; R.bigMsg = loggedMax(big.it, big.o); renderSheet(); return; }
   if (big && R.bigOk !== sig){
-    R.bigOk = sig; R.bigMsg = `That's a lot — ${limText(big.k, big.v)}? Tap ${R.isNew ? 'Add again to log' : 'Save again to keep'} it.`; renderSheet(); return;
+    R.bigOk = sig; R.bigMsg = `${loggedAsk(big.it, big.o)} Tap ${R.isNew ? 'Add again to log' : 'Save again to keep'} it.`; renderSheet(); return;
   }
   const items = d.items.map(it => { const o = { ...it }; delete o.edited; delete o.remember; return o; });
   const foodsBack = foodsSnapshot(d.items), learned = learnFrom(d.items);
@@ -3722,7 +3755,7 @@ function toastArm(ms){
 const SB_MARK = /^[ \t]*SBFL1:(\{.*\})\s*$/gm;
 const sbFind = text => [...String(text == null ? '' : text).matchAll(SB_MARK)].map(m => m[1]);
 function sbFrac(n){
-  const w = Math.floor(n + 1e-9), f = n - w, F = [[0.25, '¼'], [1 / 3, '⅓'], [0.5, '½'], [2 / 3, '⅔'], [0.75, '¾']];
+  const w = Math.floor(n + 1e-9), f = n - w, F = [[0.125, '⅛'], [0.25, '¼'], [1 / 3, '⅓'], [0.5, '½'], [2 / 3, '⅔'], [0.75, '¾']];
   const hit = F.find(([v]) => Math.abs(f - v) < 0.02);
   if (hit) return (w ? String(w) : '') + hit[1];
   if (Math.abs(f) < 0.02) return String(w);
@@ -3950,8 +3983,9 @@ function sbAdd(){
   const R = S.sheet, p = R.p; if (!p.perServing) return;
   const n = sbReadServings(R); if (!n) return;
   const name = (R.name || '').trim().slice(0, 80) || p.name, date = sbDay(R), one = sbItem(p, n, R.addOn, name);
-  const big = overLimit(one, ITEM_NUM), sig = JSON.stringify([n, !!R.addOn, one.kcal]);
-  if (big && R.bigOk !== sig){ R.bigOk = sig; R.error = `That's a lot — ${limText(big.k, big.v)}? Tap Add again to log it.`; renderSheet(); return; }
+  const big = overLogged(one), sig = JSON.stringify([n, !!R.addOn, one.kcal]);
+  if (big && big.max){ R.error = loggedMax(one, big); renderSheet(); return; }
+  if (big && R.bigOk !== sig){ R.bigOk = sig; R.error = `${loggedAsk(one, big)} Tap Add again to log it.`; renderSheet(); return; }
   const e = makeEntry(date, 'meal', [one], { title: name, meal: R.meal, src: 'supperboard', sbId: p.id, exact: false, reviewed: true });
   addEntry(date, e, true);
   sbDone(p.id);
@@ -4288,12 +4322,13 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'addSaved': {
-      const m = S.saved.find(x => x.id === b.dataset.id); if (!m) break;
+      const m = S.saved.find(x => x.id === b.dataset.id); if (!m || !tapCheck(m.items, 'sv' + m.id)) break;
       const from = m.from && findEntry(m.from), e = copyEntryTo(S.date, { ...m, meal: from ? from.e.meal : '', src: 'saved' }); e.src = 'saved'; addEntry(S.date, e); break;
     }
-    case 'addRecent': { const f = findEntry(b.dataset.id); if (f) addEntry(S.date, copyEntryTo(S.date, f.e)); break; }
+    case 'addRecent': { const f = findEntry(b.dataset.id); if (f && tapCheck(f.e.items, 'rc' + f.e.id)) addEntry(S.date, copyEntryTo(S.date, f.e)); break; }
     case 'repeat': {
       const slot = b.dataset.v, y = shiftKey(S.date, -1), list = entriesOf(y).filter(e => e.type === 'meal' && e.meal === slot && !e.status && e.items.length);
+      if (!tapCheck(list.flatMap(e => e.items), 'rp' + slot)) break;
       const added = list.map(e => { const c = copyEntryTo(S.date, e, slot); dayOf(S.date).entries.push(c); return c; });
       dayOf(S.date).entries.sort((a, z) => a.t - z.t); saveDay(S.date); render();
       toast(`Added yesterday's ${MEAL_NAME[slot].toLowerCase()}`, () => added.forEach(e => removeEntry(e.id)));
@@ -4331,10 +4366,11 @@ document.addEventListener('click', ev => {
     case 'manualUse':
       if (!R.use) break;
       R.manual.kcal = String(R.use.kcal); if (R.use.carbs) R.manual.carbs = String(R.use.carbs);
-      R.use = null; R.useNow = true;
+      R.useNow = { est: R.use.carbs ? ['kcal', 'carbs'] : ['kcal'], note: R.use.note }; R.use = null;
     // falls through: Use N cal adds it with that number, past the checks it was offered for
     case 'addManual': {
-      const m = R.manual, n = k => String(m[k] || '').trim() ? nutrCheck(k, m[k]).n : 0;
+      const m = R.manual, n = k => String(m[k] || '').trim() ? nutrCheck(k, m[k]).n : 0, use = R.useNow;
+      R.useNow = null;
       if (!String(m.name || '').trim()){ R.error = 'Give it a name.'; renderSheet(); break; }
       const badK = NUTR.find(k => isNaN(n(k)));
       if (badK){ R.error = nutrCheck(badK, m[badK]).err; renderSheet(); break; }
@@ -4358,13 +4394,16 @@ document.addEventListener('click', ev => {
       if (drink) it.dtype = abv ? 'other' : m.dtype || dtypeGuess(it.name);
       if (abv){ it.alcohol = true; it.std = Math.round(ml * abv / 100 * 0.789 / 14 * 100) / 100; }
       for (const k of NUTR) it[k] = n(k);
-      const why = typedChecks(it, ml, abv, k => !!String(m[k] || '').trim()), sig = JSON.stringify([ml, abv, ...ITEM_NUM.map(k => it[k])]), use = R.useNow;
-      R.useNow = false;
+      const huge = overLogged(it); if (huge && huge.max){ R.error = loggedMax(it, huge); renderSheet(); break; }
+      const why = typedChecks(it, ml, abv, k => !!String(m[k] || '').trim()), sig = JSON.stringify([ml, abv, ...ITEM_NUM.map(k => it[k])]);
+      if (use) it.est = use.est; // "Use N cal" is an estimate: the entry isn't exact and the item says which numbers were estimated
       if (why.text.length && R.confirmOk !== sig && !use){
         R.confirmOk = sig; R.use = why.use; R.error = `${why.text.join(' ')} Tap Add again to log it${why.use ? ' as typed' : ''}.`; renderSheet(); break;
       }
       const date = R.sb ? R.sb.date : R.date || S.date, sb = R.sb, old = R.replaces;
-      const e = makeEntry(date, drink ? 'drink' : 'meal', [it], { title: it.name.slice(0, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual', exact: !sb, reviewed: true });
+      const e = makeEntry(date, drink ? 'drink' : 'meal', [it], { title: it.name.slice(0, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual',
+        exact: !sb && !use, reviewed: true });
+      if (use) e.note = use.note;
       if (drink) delete e.meal;
       if (R.t) e.t = R.t;
       if (sb){ e.sbId = sb.p.id; sbDone(sb.p.id); }
@@ -4388,14 +4427,14 @@ document.addEventListener('click', ev => {
     case 'coachLog': {
       const res = R.result, m = b.dataset.v === 'suggested' ? Math.max(0.1, Math.min(4, res.mult || 1)) : 1;
       const items = res.items.map(it => ({ ...it, mult: (it.mult || 1) * m }));
-      if (!items.length) break;
+      if (!items.length || !tapCheck(items, 'coach' + b.dataset.v)) break;
       const e = makeEntry(S.date, typeOf(items), items, { title: res.title, desc: res.desc, src: 'photo', exact: false, reviewed: true });
       if (e.type === 'meal') e.meal = mealFor(new Date(e.t));
       if (R.resMode === 'fit' || R.resMode === 'howmuch') e.src = R.photos.length ? 'photo' : 'text';
       closeSheet(); addEntry(S.date, e); break;
     }
     case 'coachPick': {
-      const p = R.result.picks[i]; if (!p) break;
+      const p = R.result.picks[i]; if (!p || !tapCheck([p], 'pick' + i)) break;
       const e = makeEntry(S.date, 'meal', [{
         name: p.name,
         portion: p.portion,
@@ -4418,6 +4457,7 @@ document.addEventListener('click', ev => {
     case 'coachSnack': {
       const p = R.result.ideas[i]; if (!p) break;
       const items = p.items ? clone(p.items) : [{ name: p.name, portion: p.portion, kind: 'food', ml: 0, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat }];
+      if (!tapCheck(items, 'snack' + i)) break;
       const e = makeEntry(S.date, typeOf(items), items, { title: p.name.slice(0, 40), desc: p.why || '', src: p.items ? 'recent' : 'text', exact: false, reviewed: true });
       if (e.type === 'meal') e.meal = 'snack';
       closeSheet(); addEntry(S.date, e); break;
@@ -4465,15 +4505,20 @@ document.addEventListener('click', ev => {
     case 'stopRead': if (readCtl) readCtl.abort(); break;
     case 'readBg': if (R.job) R.job.move(); break;
     case 'close': dismissSheet(); break;
-    case 'mult': R.draft.items[i].mult = MULTS[+b.dataset.v]; R.multBox = -1; renderSheet(); break;
+    case 'mult': {
+      const it = R.draft.items[i], m = MULTS[+b.dataset.v], o = it && overLogged({ ...it, mult: m }); if (!it) break;
+      if (o && o.max) R.bigMsg = loggedMax({ ...it, mult: m }, o); else { it.mult = m; R.bigMsg = ''; }
+      R.multBox = -1; renderSheet(); break;
+    }
     case 'multOther': {
       const it = R.draft.items[i]; if (!it) break;
       R.multBox = R.multBox === i ? -1 : i; R.multErr = ''; R.multText = MULTS.some(m => same(it.mult, m)) ? '' : sbFrac(it.mult); renderSheet(); break;
     }
     case 'multUse': {
-      const it = R.draft.items[i], raw = String(R.multText || '').trim(), r = amountIn(raw, 'count'), max = LIMITS.mult.max; if (!it) break;
+      const it = R.draft.items[i], raw = String(R.multText || '').trim(), r = amountIn(raw, 'count'), M = LIMITS.mult; if (!it) break;
+      const sized = { ...it, mult: r.n }, o = r.n >= M.min ? overLogged(sized) : null;
       R.multErr = !raw || isNaN(r.n) ? 'Type how many, like ¾, 2 1/2 or 3.' : !(r.n > 0) ? 'Type an amount above 0, like ¾ or 2.' :
-        r.n > max ? `At most ${fmt(max)}× of one item. Check the amount.` : '';
+        r.n < M.min ? 'At least ⅛ of the item. For less, change its numbers with Edit.' : o && o.max ? loggedMax(sized, o) : '';
       if (!R.multErr){ it.mult = r.n; R.multBox = -1; R.bigMsg = ''; }
       renderSheet(); break;
     }
@@ -4525,8 +4570,11 @@ document.addEventListener('click', ev => {
     }
     case 'saveEdit': saveEdit(); break;
     case 'keepEntry': { const f = findEntry(R.entryId); if (f && keepAsSaved(f.e)){ toast(`${f.e.title} is now a one-tap meal`); renderSheet(); } break; }
-    case 'copyToday': { const f = findEntry(R.entryId); if (f){ closeSheet(); const c = copyEntryTo(todayKey(), f.e); S.date = todayKey(); addEntry(todayKey(), c); } break; }
-    case 'copyAgain': { const f = findEntry(R.entryId); if (f){ closeSheet(); addEntry(f.date, copyEntryTo(f.date, f.e, f.e.meal)); } break; }
+    case 'copyToday': {
+      const f = findEntry(R.entryId);
+      if (f && tapCheck(f.e.items, 'cp' + f.e.id)){ closeSheet(); const c = copyEntryTo(todayKey(), f.e); S.date = todayKey(); addEntry(todayKey(), c); } break;
+    }
+    case 'copyAgain': { const f = findEntry(R.entryId); if (f && tapCheck(f.e.items, 'ca' + f.e.id)){ closeSheet(); addEntry(f.date, copyEntryTo(f.date, f.e, f.e.meal)); } break; }
     case 'delEntry': {
       if (!R.confirmDel){ R.confirmDel = true; renderSheet(); break; }
       const f = findEntry(R.entryId); closeSheet();
@@ -4540,8 +4588,13 @@ document.addEventListener('click', ev => {
       if (custom && !(typed > 0)){ R.error = r.err || 'Servings should be a number above 0, like 1.5 or 1/2.'; renderSheet(); break; }
       const SV = LIMITS.servings;
       if (typed > SV.max){ R.error = `Servings should be at most ${fmt(SV.max)}. Check the number.`; renderSheet(); break; }
-      if (typed > SV.warn && R.bigOk !== typed){ R.bigOk = typed; R.error = `That's a lot — ${fmt1(typed)} servings? Tap Add again to log them.`; renderSheet(); break; }
       const servings = typed || R.servings || 1, it = { ...R.item, name: (R.name || R.item.name).trim().slice(0, 80) || 'Packaged food', mult: servings };
+      const big = overLogged(it);
+      if (big && big.max){ R.error = loggedMax(it, big); renderSheet(); break; }
+      if (big && R.bigOk !== servings){
+        const what = servings > LIMITS.mult.warn ? `${fmt1(servings)} servings` : limText(big.k, big.v);
+        R.bigOk = servings; R.error = `That's a lot — ${what}? Tap Add again to log it.`; renderSheet(); break;
+      }
       const e = makeEntry(R.date, typeOf([it]), [it], {
         title: it.name.slice(0, 40),
         desc: R.serving ? `${R.serving} per serving` : '',

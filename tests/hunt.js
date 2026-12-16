@@ -324,6 +324,8 @@ const hm = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.ge
       const ideas = { ideas: [{ name: 'Mega bar', portion: '1 bar', why: 'x', from_your_foods: false, kcal: 1e9, protein: 1e9, carbs: 5, fat: 5 }] };
       const { ctx, pg } = await open({ key: true, meal: ideas });
       await pg.click('#coachBtn'); await pg.click('#cm-snack'); await pg.click('#coachGo'); await pg.waitForSelector('#snack-0');
+      await pg.click('#snack-0'); await pg.waitForTimeout(200);
+      ok(!(await dbEntries(pg)).length && /That's a lot — 150,000 cal\? Tap it again/.test(await toastText(pg)), 'the first tap asks: ' + await toastText(pg));
       await pg.click('#snack-0'); await gone(pg); await pg.waitForTimeout(200);
       const it = (await dbEntries(pg))[0].items[0];
       ok(it.kcal <= 150000 && it.protein <= 50000, `logged at most 150,000 cal and 50,000 g protein (${it.kcal}, ${it.protein})`);

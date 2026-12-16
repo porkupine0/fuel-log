@@ -1,5 +1,5 @@
 // One limits table for every number: a typed impossible amount is refused in Add food and the item editor, a plausible-but-unusual one asks
-// for a second tap, label servings have an upper bound, the largest thing each screen accepts survives backup → restore unchanged, the
+// for a second tap, label servings have an upper bound, the largest thing each screen logs survives backup → restore unchanged, the
 // editor can't put an entry on Today in the future, and the target helper never suggests under 800 cal.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/limits.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
@@ -184,20 +184,22 @@ const sbText = p => `Supper Board → Fuel Log: ${p.servingsEaten} servings of $
       await pg.evaluate(b => restoreText(b), backup([{ id: 'edmax', t: Date.now() - 60000, type: 'drink', title: 'Jug',
         items: [{ name: 'Jug', portion: '1 jug', kind: 'drink', dtype: 'other', ml: 500, kcal: 10, protein: 0, carbs: 2, fat: 0, mult: 1 }] }]));
       await pg.waitForTimeout(300);
-      const edit = async vals => {
-        await pg.click('#e-edmax'); await pg.waitForSelector('#saveEdit'); await pg.click('#m-0-5'); await pg.click('#ed-0'); await pg.waitForSelector('#f-0-kcal');
+      const edit = async (vals, chip = '#m-0-5') => {
+        await pg.click('#e-edmax'); await pg.waitForSelector('#saveEdit'); await pg.click(chip); await pg.click('#ed-0'); await pg.waitForSelector('#f-0-kcal');
         for (const [k, v] of Object.entries(vals)) await pg.fill(`#f-0-${k}`, String(v));
         const done = await tapUntilDone(pg, '#saveEdit'); await closeSheet(pg); return done;
       };
       ok(!(await edit({ ...over, ml: ITEM_MAX.ml + 1 })), 'the editor refuses one past every item max');
-      ok(await edit({ ...max, ml: ITEM_MAX.ml }), 'the editor saves every item max at 2× (after a second tap)');
+      ok(!(await edit({ ...max, ml: ITEM_MAX.ml })), 'the editor refuses every item max at 2× (it would log twice the max)');
+      ok(await edit({ ...max, ml: ITEM_MAX.ml }, '#m-0-3'), 'the editor saves every item max at 1× (after a second tap)');
       // label
       await pg.evaluate(t => openSheet({ kind: 'label', date: t, t: Date.now() - 30000, name: 'Max bar', serving: '1 bar', perContainer: 0, note: '',
         item: { name: 'Max bar', portion: '1 bar', kind: 'food', ml: 0, kcal: 150000, protein: 50000, carbs: 50000, fat: 50000, fiber: 5000, sugar: 50000, sodium: 200000,
           caffeine: 20000, mult: 1 }, servings: 1, custom: '', meal: 'snack', caption: '' }), TODAY);
       await pg.waitForSelector('#lb-custom');
       await pg.fill('#lb-custom', '1000'); ok(!(await tapUntilDone(pg, '#saveLabel')), 'a label refuses 1,000 servings');
-      await pg.fill('#lb-custom', '100'); ok(await tapUntilDone(pg, '#saveLabel'), 'a label accepts 100 servings (after a second tap)');
+      await pg.fill('#lb-custom', '100'); ok(!(await tapUntilDone(pg, '#saveLabel')), 'a label refuses 100 servings of every item max (it would log 100× the max)');
+      await pg.fill('#lb-custom', '1'); ok(await tapUntilDone(pg, '#saveLabel'), 'a label accepts 1 serving of every item max (after a second tap)');
       // a Claude read is held to the same caps before it is shown
       const c = await pg.evaluate(() => { const c = cleanItem({ name: 'x', kind: 'drink', drink_type: 'beer', alcohol: true, ml: 1e9, std_drinks: 1e9, caffeine_mg: 1e9,
         kcal: 1e9, protein: 1e9, carbs: 1e9, fat: 1e9, fiber: 1e9, sugar: 1e9, sodium_mg: 1e9 }, true); return { c, n: normItem(c) }; });
