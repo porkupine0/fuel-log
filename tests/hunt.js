@@ -284,6 +284,81 @@ const hm = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.ge
       await ctx.close();
     });
 
+    await section('A typed alcoholic drink with no calories asks first; over 20 standard drinks asks first', async () => {
+      const { ctx, pg } = await open({ at: new Date(2026, 11, 15, 19, 30), settings: {} });
+      const drink = async (name, kcal, amt, abv) => {
+        await pg.click('#describe'); await pg.waitForSelector('#mn-name'); await pg.fill('#mn-name', name); if (kcal != null) await pg.fill('#mn-kcal', kcal);
+        await pg.click('#mn-drink'); await pg.fill('#mn-amt', amt); await pg.click('#mn-alc'); await pg.fill('#mn-abv', abv); await pg.click('#mn-add'); await pg.waitForTimeout(200);
+      };
+      await drink('Hazy IPA', null, '16 oz', '7');
+      const msg = (await pg.textContent('#sheet .err')) || '';
+      ok(/alcohol alone is about 18\d cal/.test(msg) && (await dbEntries(pg)).length === 0, '16 oz at 7% with no calories: says the alcohol alone is about 183 cal, logs nothing: ' + msg);
+      await pg.fill('#mn-kcal', '250'); await pg.click('#mn-add'); await gone(pg); await pg.waitForTimeout(200);
+      ok((await dbEntries(pg)).some(e => e.title === 'Hazy IPA' && e.items[0].kcal === 250), 'with 250 cal typed it logs at once');
+      await drink('Odd label', '0', '12 oz', '5'); await pg.click('#mn-add'); await gone(pg); await pg.waitForTimeout(200);
+      ok((await dbEntries(pg)).some(e => e.title === 'Odd label' && e.items[0].kcal === 0), 'a second tap logs what was typed');
+      await drink('Vodka', '2300', '1 L', '40');
+      const big = (await pg.textContent('#sheet .err')) || '';
+      ok(/That's a lot — 22\.5 standard drinks/.test(big) && !(await dbEntries(pg)).some(e => e.title === 'Vodka'), '1 L at 40% (22.5 standard drinks) asks for a second tap: ' + big);
+      await pg.click('#mn-add'); await gone(pg); await pg.waitForTimeout(200);
+      ok((await dbEntries(pg)).some(e => e.title === 'Vodka'), 'and logs on the second');
+      await ctx.close();
+    });
+
+    await section('Changing a drink\'s volume in the editor changes its standard drinks and the portion', async () => {
+      const { ctx, pg } = await open({ at: new Date(2026, 11, 15, 19, 30), settings: {} });
+      await pg.click('#describe'); await pg.waitForSelector('#mn-name'); await pg.fill('#mn-name', 'IPA'); await pg.fill('#mn-kcal', '250');
+      await pg.click('#mn-drink'); await pg.fill('#mn-amt', '16 oz'); await pg.click('#mn-alc'); await pg.fill('#mn-abv', '7'); await pg.click('#mn-add'); await gone(pg);
+      await pg.waitForTimeout(200);
+      const e = (await dbEntries(pg))[0];
+      await pg.click(`[data-act="open"][data-id="${e.id}"]`); await pg.waitForSelector('#saveEdit'); await pg.click('#ed-0');
+      await pg.fill('#f-0-ml', ''); await pg.fill('#f-0-ml', '12 oz');
+      ok(await pg.inputValue('#f-0-portion') === '12 oz', 'the portion box follows: ' + await pg.inputValue('#f-0-portion'));
+      await pg.click('#saveEdit'); await gone(pg); await pg.waitForTimeout(200);
+      const it = (await dbEntries(pg))[0].items[0];
+      ok(Math.round(it.ml) === 355 && Math.abs(it.std - 1.4) < 0.02 && it.portion === '12 oz', `12 oz at 7% is 1.4 standard drinks, not 1.87 (${it.ml} ml, ${it.std}, ${it.portion})`);
+      await ctx.close();
+    });
+
+    await section('A snack idea from Claude is held to the item limits', async () => {
+      const ideas = { ideas: [{ name: 'Mega bar', portion: '1 bar', why: 'x', from_your_foods: false, kcal: 1e9, protein: 1e9, carbs: 5, fat: 5 }] };
+      const { ctx, pg } = await open({ key: true, meal: ideas });
+      await pg.click('#coachBtn'); await pg.click('#cm-snack'); await pg.click('#coachGo'); await pg.waitForSelector('#snack-0');
+      await pg.click('#snack-0'); await gone(pg); await pg.waitForTimeout(200);
+      const it = (await dbEntries(pg))[0].items[0];
+      ok(it.kcal <= 150000 && it.protein <= 50000, `logged at most 150,000 cal and 50,000 g protein (${it.kcal}, ${it.protein})`);
+      await ctx.close();
+    });
+
+    await section('"Stop before bed" over 16 hours is refused with a message, not changed to 16', async () => {
+      const { ctx, pg } = await open({ settings: { caffeine: true } });
+      await pg.click('#tab-settings'); await pg.waitForSelector('#c-hours');
+      await pg.fill('#c-hours', '20'); await pg.click('#saveCaffeine'); await pg.waitForTimeout(200);
+      ok((((await kvGet(pg, 'settings')) || {}).cutoffHours ?? 8) === 8 && /at most 16 hours/.test(await toastText(pg)), '20 hours: kept 8, says ' + await toastText(pg));
+      await ctx.close();
+    });
+
+    await section('"Describe it instead" while offline has Undo that puts the waiting photo back', async () => {
+      const { ctx, pg } = await open({ key: true, settings: { quick: true, askPhoto: false },
+        hold: r => r.fulfill({ status: 500, contentType: 'application/json', body: '{"type":"error","error":{"type":"api_error","message":"x"}}' }) });
+      await pg.setInputFiles('#cam', { name: 'meal.jpg', mimeType: 'image/jpeg', buffer: JPG }); await pg.waitForTimeout(1500);
+      const photo = (await dbEntries(pg))[0];
+      await pg.click(`[data-act="open"][data-id="${photo.id}"]`); await pg.click('#sheet [data-act="describeInstead"]'); await pg.waitForSelector('#ds-text');
+      await pg.fill('#ds-text', 'two slices of toast');
+      await ctx.setOffline(true); await pg.evaluate(() => window.dispatchEvent(new Event('offline')));
+      await pg.click('#ds-read'); await gone(pg); await pg.waitForTimeout(400);
+      let es = await dbEntries(pg);
+      ok(es.length === 1 && es[0].id !== photo.id, 'the description waits in place of the photo');
+      ok(await pg.isVisible('#toast-undo'), 'the toast has Undo: ' + await toastText(pg));
+      if (await pg.isVisible('#toast-undo')) await undo(pg);
+      es = await dbEntries(pg);
+      const q = await pg.evaluate(() => new Promise(res => { const r = indexedDB.open('fuel-log'); r.onsuccess = () => {
+        const g = r.result.transaction('queue').objectStore('queue').getAll(); g.onsuccess = () => { r.result.close(); res(g.result); }; }; }));
+      ok(es.length === 1 && es[0].id === photo.id && q.length === 1 && q[0].entryId === photo.id && q[0].kind !== 'text',
+        `Undo: the photo is back with its waiting read, the description is gone (${es.map(e => e.title)}; queue ${q.map(x => x.kind)})`);
+      await ctx.close();
+    });
+
     ok(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
   } catch (e){
     failed++; console.log('  FAIL (setup) ' + (e && e.message || e));

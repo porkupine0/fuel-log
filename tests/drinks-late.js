@@ -66,7 +66,7 @@ const hm = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2
       const { ctx, pg } = await open(NOON);
       await pg.click('#describe'); await pg.waitForSelector('#mn-name'); await pg.click('#mn-drink');
       ok(await pg.locator('#mn-alc').count() === 1 && await pg.locator('#mn-abv').count() === 0, 'an Alcohol box under the drink amount, strength hidden until it is ticked');
-      await pg.fill('#mn-name', 'Hazy IPA'); await pg.fill('#mn-amt', '16 oz'); await pg.click('#mn-alc');
+      await pg.fill('#mn-name', 'Hazy IPA'); await pg.fill('#mn-kcal', '250'); await pg.fill('#mn-amt', '16 oz'); await pg.click('#mn-alc');
       ok(await pg.locator('#mn-abv').count() === 1, 'ticking Alcohol shows the % ABV box');
       await pg.click('#mn-add');
       ok(/strength|%/i.test(await pg.textContent('.err')), 'no strength typed: asks for it');
@@ -95,7 +95,7 @@ const hm = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2
       await pg.click('#w-other'); await pg.waitForSelector('#wo-amt'); await pg.fill('#wo-amt', '50 centiliters'); await pg.click('#wo-add'); await gone(pg); await pg.waitForTimeout(300);
       ok((await dbEntries(pg)).some(x => x.type === 'water' && x.items[0].ml === 500), 'water: 50 centiliters logs 500 ml');
       await pg.click('#describe'); await pg.waitForSelector('#mn-name'); await pg.click('#mn-drink');
-      await pg.fill('#mn-name', 'Lager'); await pg.fill('#mn-amt', '33 cl'); await pg.click('#mn-alc'); await pg.fill('#mn-abv', '5'); await pg.click('#mn-add'); await gone(pg); await pg.waitForTimeout(300);
+      await pg.fill('#mn-name', 'Lager'); await pg.fill('#mn-kcal', '140'); await pg.fill('#mn-amt', '33 cl'); await pg.click('#mn-alc'); await pg.fill('#mn-abv', '5'); await pg.click('#mn-add'); await gone(pg); await pg.waitForTimeout(300);
       const it = (await dbEntries(pg)).find(x => x.title === 'Lager').items[0];
       ok(it.ml === 330 && it.alcohol && Math.abs(it.std - 0.93) < 0.02, `drink: 33 cl lager at 5% is 330 ml, ${it.std} standard drinks`);
       await ctx.close();

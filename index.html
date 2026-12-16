@@ -988,6 +988,7 @@ const NUM_MAX = Object.fromEntries(Object.entries(LIMITS.item).map(([k, L]) => [
 const ITEM_NUM = [...NUTR, 'ml', 'std'];
 const toNum = v => { const x = typeof v === 'number' ? v : typeof v === 'string' && v.trim() ? Number(v) : NaN; return Number.isFinite(x) ? x : 0; };
 const okNum = (k, v) => typeof v === 'number' && v >= 0 && v <= NUM_MAX[k];
+const capN = (k, v) => Math.min(NUM_MAX[k], num(v)); // a number from Claude, held to the item's max
 const fixNum = (k, v) => okNum(k, v) ? v : Math.min(NUM_MAX[k], Math.max(0, toNum(v)));
 // text fields: a number becomes its text, any other value that isn't text is dropped (missing or null stays as it was)
 const fixText = (o, keys) => { for (const k of keys) if (o[k] != null && typeof o[k] !== 'string'){ if (typeof o[k] === 'number') o[k] = String(o[k]); else delete o[k]; } };
@@ -2507,6 +2508,17 @@ function itemSub(it, x){
   return `${portion}${!same(it.mult, 1) ? ` × ${multLabel(it.mult)}` : ''} · P ${fmt1(x.protein)} · C ${fmt1(x.carbs)} · F ${fmt1(x.fat)}` +
     `${vol && !said ? ` · ${vol}` : ''}${x.caffeine ? ` · ${fmt(x.caffeine)} mg caffeine` : ''}${x.std ? ` · ${fmt1(x.std)} std` : ''}`;
 }
+// a drink's volume changed in the editor: its standard drinks follow (same strength), and a portion that only said the old volume says the new one
+const ML0 = new WeakMap();
+function mlChanged(it, i, ml){
+  if (!ML0.has(it)) ML0.set(it, { ml: +it.ml || 0, std: +it.std || 0, portion: it.portion });
+  const b = ML0.get(it);
+  if (b.ml > 0 && b.std > 0) it.std = Math.round(b.std * ml / b.ml * 100) / 100;
+  if (b.ml > 0 && b.portion === waterText(b.ml)){
+    it.portion = ml > 0 ? waterText(ml) : b.portion;
+    const p = $(`#f-${i}-portion`); if (p) p.value = it.portion;
+  }
+}
 function logsText(it, f){ const v = eff(it)[f]; return `Logs ${fmt1(v)} (at ${multLabel(it.mult)})`; }
 function itemRow(it, i, R){
   const x = eff(it), ex = S.settings.extras;
@@ -2922,10 +2934,10 @@ Pick the best 3 dishes on this menu for what they have left, best first, with an
         name: String(p.name || 'Dish').slice(0, 80),
         why: String(p.why || '').slice(0, 300),
         portion: String(p.portion || '').slice(0, 60),
-        kcal: Math.round(num(p.kcal) / 5) * 5,
-        protein: Math.round(num(p.protein)),
-        carbs: Math.round(num(p.carbs)),
-        fat: Math.round(num(p.fat)),
+        kcal: Math.round(capN('kcal', p.kcal) / 5) * 5,
+        protein: Math.round(capN('protein', p.protein)),
+        carbs: Math.round(capN('carbs', p.carbs)),
+        fat: Math.round(capN('fat', p.fat)),
         swaps: (Array.isArray(p.swaps) ? p.swaps : []).slice(0, 4).map(s => String(s).slice(0, 120))
       });
       R.result = {
@@ -2948,10 +2960,10 @@ Suggest 4 snacks that fit what's left and suit the time of day. Put foods this p
         portion: String(p.portion || '').slice(0, 60),
         why: String(p.why || '').slice(0, 200),
         mine: !!p.from_your_foods,
-        kcal: Math.round(num(p.kcal) / 5) * 5,
-        protein: Math.round(num(p.protein)),
-        carbs: Math.round(num(p.carbs)),
-        fat: Math.round(num(p.fat))
+        kcal: Math.round(capN('kcal', p.kcal) / 5) * 5,
+        protein: Math.round(capN('protein', p.protein)),
+        carbs: Math.round(capN('carbs', p.carbs)),
+        fat: Math.round(capN('fat', p.fat))
       }));
       R.result = { ideas };
     }
@@ -3965,8 +3977,13 @@ document.addEventListener('click', ev => {
       const at = R.late ? { date: R.date, t: entryTime(R.date, R.meal), meal: R.meal } : { date: R.date, t: R.t, meal: R.replaces ? R.meal : '' }, old = R.replaces;
       if (navigator.onLine === false || st.quick){
         closeSheet();
-        queueRead({ kind: 'text', mode: 'meal', text, caption: '', ...at }).then(id => { if (id && old) takeOut(old); });
-        toast(navigator.onLine === false ? "Saved. It'll be read when you're back online." : 'Added. Reading it now…');
+        let nid = null, back = null, undone = false;
+        queueRead({ kind: 'text', mode: 'meal', text, caption: '', ...at }).then(id => {
+          nid = id; if (id && undone) removeEntry(id); else if (id && old) back = takeOut(old);
+        });
+        toast(navigator.onLine === false ? "Saved. It'll be read when you're back online." : 'Added. Reading it now…', () => {
+          undone = true; if (nid) removeEntry(nid); if (back) back();
+        });
         break;
       }
       readNow({ text, caption: '', mode: 'meal', ...at, replaces: old }); break;
@@ -3996,7 +4013,12 @@ document.addEventListener('click', ev => {
       if (drink) it.dtype = 'other';
       if (abv){ it.alcohol = true; it.std = Math.round(ml * abv / 100 * 0.789 / 14 * 100) / 100; }
       for (const k of NUTR) it[k] = n(k);
-      const big = overLimit(it, NUTR), sig = JSON.stringify(NUTR.map(k => it[k]));
+      const alcKcal = Math.round(ml * abv / 100 * 0.789 * 7), alcSig = JSON.stringify([ml, abv, it.kcal]);
+      if (abv && it.kcal < alcKcal * 0.8 && R.alcOk !== alcSig){
+        R.alcOk = alcSig; R.error = `The alcohol alone is about ${fmt(alcKcal)} cal. Type the calories, or tap Add again to log ${fmt(it.kcal)} cal.`;
+        renderSheet(); break;
+      }
+      const big = overLimit(it, ITEM_NUM), sig = JSON.stringify(ITEM_NUM.map(k => it[k]));
       if (big && R.bigOk !== sig){ R.bigOk = sig; R.error = `That's a lot — ${limText(big.k, big.v)}? Tap Add again to log it.`; renderSheet(); break; }
       const date = R.sb ? R.sb.date : R.date || S.date, sb = R.sb, old = R.replaces;
       const e = makeEntry(date, drink ? 'drink' : 'meal', [it], { title: it.name.slice(0, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual', exact: !sb, reviewed: true });
@@ -4288,12 +4310,12 @@ document.addEventListener('click', ev => {
     }
     case 'caffeine': st.caffeine = !st.caffeine; saveSettings(); render(); break;
     case 'saveCaffeine': {
-      const a = fieldAmounts(['#c-max', 'mg', 'Daily limit', 'caffeineMax'], ['#c-hours', 'h']);
+      const a = fieldAmounts(['#c-max', 'mg', 'Daily limit', 'caffeineMax'], ['#c-hours', 'h', 'Stop before bed', 'cutoffHours']);
       if (!a) break;
       st.caffeineMax = Math.round(a[0]) || 400;
       const bt = ($('#c-bed') || {}).value;
       if (/^\d{2}:\d{2}$/.test(bt || '')) st.bedtime = bt;
-      st.cutoffHours = Math.min(LIMITS.target.cutoffHours.max, Math.max(0, Math.round(a[1] * 2) / 2));
+      st.cutoffHours = Math.max(0, Math.round(a[1] * 2) / 2);
       saveSettings();
       render();
       toast(`Caffeine cutoff: ${cutoffText()}`);
@@ -4414,7 +4436,9 @@ document.addEventListener('input', ev => {
     if (f === 'remember'){ it.remember = t.checked; return; }
     if (f === 'name' || f === 'portion') it[f] = t.value;
     else {
-      const raw = t.value.trim(), v = raw ? nutrCheck(f, raw).n : 0; if (isNaN(v)) return; it[f] = v; fieldErr(t, false); R.bigMsg = '';
+      const raw = t.value.trim(), v = raw ? nutrCheck(f, raw).n : 0; if (isNaN(v)) return;
+      if (f === 'ml') mlChanged(it, t.dataset.i, v);
+      it[f] = v; fieldErr(t, false); R.bigMsg = '';
       if (Array.isArray(it.est)){ it.est = it.est.filter(k => k !== f); if (!it.est.length) delete it.est; }
     }
     it.edited = true; if (it.remember === undefined) it.remember = true; delete it.mine;
