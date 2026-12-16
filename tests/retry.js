@@ -45,7 +45,7 @@ async function swPage(netRes, cached){
     await waitForServer();
 
     console.log('sw.js: the saved page when the network answers with an error');
-    ok(/shell-v4/.test(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8')), 'cache name is fuellog-shell-v4');
+    ok(/shell-v5/.test(fs.readFileSync(path.join(ROOT, 'sw.js'), 'utf8')), 'cache name is fuellog-shell-v5');
     const saved = () => new Response('SAVED PAGE', { status: 200 });
     let r = await swPage(new Response('boom', { status: 500 }), saved());
     ok(r.text === 'SAVED PAGE', 'a 500 from the host serves the saved copy');

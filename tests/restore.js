@@ -94,6 +94,33 @@ const sbText = p => `Supper Board → Fuel Log: 1 serving of ${p.name} (${p.meal
       await page.context().close();
     }
 
+    // ------------------------------------------------------------ an entry with neither id nor time, on a valid day
+    {
+      console.log('Restore: an entry with neither id nor time is kept at noon, and restoring twice adds 0');
+      const { page, errors } = await newPage();
+      const day = '2026-03-04', dayNoon = new Date(2026, 2, 4, 12).getTime();
+      const a = { type: 'meal', meal: 'lunch', title: 'Soup', items: [item('Soup', 200)] };
+      const b = { type: 'meal', meal: 'lunch', title: 'Soup', items: [item('Soup', 350)] };
+      const c = { type: 'meal', meal: 'snack', title: 'Pear', items: [item('Pear', 100)] };
+      const text = JSON.stringify({ kind: 'fuel-log-backup', version: 1, days: [{ date: day, entries: [a, b, c] }] });
+      ok(await page.evaluate(t => restoreText(t), text), 'the restore is accepted');
+      await settle(page);
+      let got = (await stored(page)).filter(e => e.title === 'Soup' || e.title === 'Pear');
+      ok(got.length === 3, 'all three entries are kept (' + got.length + ')');
+      ok(got.every(e => e.t === dayNoon), 'each is at noon of its day');
+      ok(new Set(got.map(e => e.id)).size === 3, 'two soups with different items get different ids');
+      ok(!/couldn't be read/.test(await toastText(page)), "nothing is reported as unreadable: " + await toastText(page));
+      await page.evaluate(t => restoreText(t), text); await settle(page);
+      got = (await stored(page)).filter(e => e.title === 'Soup' || e.title === 'Pear');
+      ok(got.length === 3, 'restoring the same file again adds nothing (' + got.length + ')');
+      ok(/Nothing new/.test(await toastText(page)), 'and says so: ' + await toastText(page));
+      const noDay = JSON.stringify({ kind: 'fuel-log-backup', version: 1, days: [{ date: 'nope', entries: [{ type: 'meal', title: 'Lost', items: [] }] }] });
+      await page.evaluate(t => restoreText(t), noDay); await settle(page);
+      ok(/1 entry couldn't be read/.test(await toastText(page)), "with no time and no valid day it still can't be placed: " + await toastText(page));
+      ok(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
+      await page.context().close();
+    }
+
     // ------------------------------------------------------------ #4 "Not now" on a pasted meal
     {
       console.log('Supper Board paste: "Not now" keeps the meal');

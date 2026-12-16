@@ -3431,15 +3431,16 @@ async function restoreText(text){
     if (!d || typeof d !== 'object' || !Array.isArray(d.entries)){ bad++; continue; }
     const good = isKey(d.date);
     if (good){ const g = grp(d.date); if (typeof d.train === 'boolean' && g.train == null) g.train = d.train; }
-    for (const e of d.entries){
+    for (const [ix, e] of d.entries.entries()){
       if (!e || typeof e !== 'object' || Array.isArray(e)){ bad++; continue; }
       if (typeof e.status === 'string' && e.status) continue; // an unfinished read waiting in the queue: not part of the log
       const k = good ? d.date : dayForT(e.t), c = { ...e };
       if (typeof c.id === 'number' && Number.isFinite(c.id)) c.id = String(c.id);
       if (!Array.isArray(c.items)) c.items = [];
       if (!goodId(c.id)){ // no usable id: a stable one from date + time + title, so restoring the same backup twice adds nothing new
-        if (typeof c.t !== 'number' || !Number.isFinite(c.t)){ bad++; continue; }
-        c.id = stableId(k, c.t, c.title);
+        if (typeof c.t === 'number' && Number.isFinite(c.t)) c.id = stableId(k, c.t, c.title);
+        else if (good){ c.t = noonOf(k); c.id = stableId(k, c.t + '#' + ix + '#' + hash32(JSON.stringify(c.items)), c.title); } // no time either: its place in the day stands in
+        else { bad++; continue; }
       }
       grp(k).entries.push(normEntry(c, k));
     }
@@ -4124,6 +4125,27 @@ function applyNewVersion(){
   }
   location.reload();
 }
+// A deploy that changes only index.html leaves sw.js alone, so the page itself is compared: its fingerprint (ETag, else Last-Modified, else a hash
+// of the text) is recorded at startup and looked up again when the app comes back to the front, at most once every 10 minutes and only online.
+let pageStamp = null, pageChecked = 0;
+const PAGE_CHECK_MS = 600000;
+async function pageFingerprint(){
+  const r = await fetch('./index.html', { cache: 'no-store' });
+  if (!r.ok) throw new Error('status ' + r.status);
+  const tag = r.headers.get('ETag') || r.headers.get('Last-Modified');
+  return tag ? 'h:' + tag : 'b:' + hash32(await r.text());
+}
+function checkPage(first){
+  if (newVer || navigator.onLine === false || (!first && Date.now() - pageChecked < PAGE_CHECK_MS)) return;
+  pageChecked = Date.now();
+  pageFingerprint().then(f => { if (pageStamp == null) pageStamp = f; else if (f !== pageStamp) markNewVersion(); }).catch(() => { pageChecked = 0; });
+}
+function watchPage(){
+  if (!/^https?:$/.test(location.protocol)) return;
+  checkPage(true);
+  document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible') checkPage(); });
+  window.addEventListener('focus', () => checkPage());
+}
 function watchVersion(){
   const sw = navigator.serviceWorker; if (!sw) return;
   const had = !!sw.controller; // a first install takes control too, but that is not a "new version"
@@ -4748,6 +4770,7 @@ window.addEventListener('offline', () => render());
   stale.days.clear(); stale.kv.clear(); stale.queue = false; syncReady = loaded;
   render();
   try { if (loaded && !S.meta.persistAsked && navigator.storage && navigator.storage.persist){ S.meta.persistAsked = true; saveMeta(); navigator.storage.persist(); } } catch (e){}
+  watchPage();
   if ('serviceWorker' in navigator && window.isSecureContext && location.protocol.startsWith('http')) navigator.serviceWorker.register('sw.js').then(watchVersion, () => {});
   if (loaded) setTimeout(processQueue, 800);
   setInterval(() => { if (rollDay()) render(); }, 60000);

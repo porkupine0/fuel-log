@@ -1,6 +1,6 @@
 // Offline support for Fuel Log: keeps the app, its icons and the Claude library on the phone, so the log opens without internet.
 // Your log itself lives in the page's own storage on the phone, not here. Reads go straight to Claude and never pass through this file.
-const PREFIX = "fuellog-", SHELL = PREFIX + "shell-v4";
+const PREFIX = "fuellog-", SHELL = PREFIX + "shell-v5";
 const FILES = ["./", "./index.html", "./manifest.webmanifest", "./icons/apple-touch-icon-v1.png", "./icons/icon-192-v1.png", "./icons/favicon-32-v1.png",
   "./vendor/anthropic-sdk-0.131.0.js", "./vendor/anthropic-sdk-LICENSE.txt",
   "./fonts/archivo-latin.woff2", "./fonts/archivo-latin-ext.woff2", "./fonts/libre-franklin-latin.woff2", "./fonts/libre-franklin-latin-ext.woff2"];
@@ -39,6 +39,7 @@ function fresh(req, name){
 self.addEventListener("fetch", e => {
   const req = e.request; if (req.method !== "GET") return;
   const url = new URL(req.url);
+  if (req.cache === "no-store") return; // the page's own look for a newer index.html: straight to the network, never the saved copy
   if (req.mode === "navigate"){ e.respondWith(page(req)); return; }
   if (url.origin === location.origin){ if (url.pathname.startsWith(new URL("./", location).pathname)) e.respondWith(fresh(req, SHELL)); return; }
 });
