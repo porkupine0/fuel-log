@@ -7,7 +7,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 11000 + Math.floor(Math.random() * 300);
+const PORT = +process.env.FUELLOG_TEST_PORT || 11000 + Math.floor(Math.random() * 300); // run-all.js gives each file its own
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 let failed = 0;
 const ok = (cond, msg) => { if (cond) console.log('  ok   ' + msg); else { failed++; console.log('  FAIL ' + msg); } };
@@ -41,8 +41,8 @@ const DRINK_LABEL = { name: 'Fizz', serving_size: '1 can (355 ml)', servings_per
       await page.reload(); await page.waitForSelector('#describe');
 
       // water only: Fuel Facts must not say nothing is logged
-      await page.click('#w-250').catch(async () => { await page.click('[data-act=water]'); });
-      await page.waitForTimeout(200);
+      await page.click('[data-act=water]');
+      await page.waitForFunction(() => !/Nothing logged/i.test(document.querySelector('.facts .serv').textContent), null, { timeout: 5000 }).catch(() => {});
       const serv = await page.textContent('.facts .serv');
       ok(!/Nothing logged/i.test(serv) && /no food/i.test(serv), `Fuel Facts with only water says so ("${serv}")`);
 

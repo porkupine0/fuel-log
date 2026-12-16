@@ -8,7 +8,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 12200 + Math.floor(Math.random() * 400);
+const PORT = +process.env.FUELLOG_TEST_PORT || 12200 + Math.floor(Math.random() * 400); // run-all.js gives each file its own
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const SHOTS = process.env.TOAST_SHOTS || '';
 
@@ -146,17 +146,17 @@ function toastStrings(src){
       const { ctx, page } = await open(390, null);
       await page.evaluate(() => toast('Saved'));
       await page.hover('#toast');
-      await page.waitForTimeout(4200);
+      await page.clock.runFor(4200);
       ok(await page.isVisible('#toast'), 'a toast under the pointer is still up after 4 seconds');
       await page.mouse.move(5, 5);
-      await page.waitForTimeout(3500);
+      await page.clock.runFor(3500);
       ok(!(await page.isVisible('#toast')), 'it goes away shortly after the pointer leaves');
       await page.evaluate(() => toast('Deleted Chicken burrito bowl', () => {}));
       await page.focus('#toast-undo');
-      await page.waitForTimeout(6800);
+      await page.clock.runFor(6800);
       ok(await page.isVisible('#toast'), 'an Undo toast whose button has focus is still up after 6.8 seconds');
       await page.evaluate(() => document.activeElement.blur());
-      await page.waitForTimeout(3800);
+      await page.clock.runFor(3800);
       ok(!(await page.isVisible('#toast')), 'and goes away after focus moves off');
       await ctx.close();
     }

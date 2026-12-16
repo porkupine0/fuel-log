@@ -7,7 +7,7 @@ const path = require('path');
 const fs = require('fs');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 10700 + Math.floor(Math.random() * 300);
+const PORT = +process.env.FUELLOG_TEST_PORT || 10700 + Math.floor(Math.random() * 300); // run-all.js gives each file its own
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const SHOTS = process.env.POLISH_SHOTS || '';
 let failed = 0;

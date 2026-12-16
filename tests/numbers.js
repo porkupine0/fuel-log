@@ -5,7 +5,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 9100 + Math.floor(Math.random() * 400);
+const PORT = +process.env.FUELLOG_TEST_PORT || 9100 + Math.floor(Math.random() * 400); // run-all.js gives each file its own
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 
 let failed = 0;

@@ -9,7 +9,7 @@ const fs = require('fs');
 const os = require('os');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 11700 + Math.floor(Math.random() * 400);
+const PORT = +process.env.FUELLOG_TEST_PORT || 11700 + Math.floor(Math.random() * 400); // run-all.js gives each file its own
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const pad = n => String(n).padStart(2, '0');
 const keyOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;

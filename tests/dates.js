@@ -6,7 +6,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 9500 + Math.floor(Math.random() * 400);
+const PORT = +process.env.FUELLOG_TEST_PORT || 9500 + Math.floor(Math.random() * 400); // run-all.js gives each file its own
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const TZ = 'America/New_York';
 const at = s => new Date(s + '-05:00'); // a local time in New York (November/December, so EST)

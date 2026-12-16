@@ -10,7 +10,7 @@ const path = require('path');
 const fs = require('fs');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 14500 + Math.floor(Math.random() * 300);
+const PORT = +process.env.FUELLOG_TEST_PORT || 14500 + Math.floor(Math.random() * 300); // run-all.js gives each file its own
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const TZ = 'Asia/Tokyo', NOW = Date.parse('2026-12-10T13:00:00+09:00');
 let failed = 0;

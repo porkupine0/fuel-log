@@ -6,7 +6,7 @@ const { spawn } = require('child_process');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 11200 + Math.floor(Math.random() * 400);
+const PORT = +process.env.FUELLOG_TEST_PORT || 11200 + Math.floor(Math.random() * 400); // run-all.js gives each file its own
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const pad = n => String(n).padStart(2, '0');
 const keyOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
@@ -195,7 +195,7 @@ const putKey = pg => pg.evaluate(() => new Promise(res => { const r = indexedDB.
       await ctx.route('https://api.anthropic.com/**', () => {}); // never answers
       await pg.clock.install({ time: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12) });
       await pg.click('#describe'); await pg.waitForSelector('#ds-text'); await pg.fill('#ds-text', 'two eggs and toast');
-      await pg.click('#lm-lunch').catch(() => {});
+      if (await pg.$('#lm-lunch')) await pg.click('#lm-lunch');
       await pg.click('#ds-read'); await pg.waitForSelector('#rd-stop');
       await pg.clock.runFor(10000);
       ok(!(await pg.$('#rd-slow')) && !(await pg.$('#rd-bg')), 'at 10 s there is no slow-read message');

@@ -10,7 +10,7 @@ const os = require('os');
 const fs = require('fs');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 8700 + Math.floor(Math.random() * 200);
+const PORT = +process.env.FUELLOG_TEST_PORT || 8700 + Math.floor(Math.random() * 200); // run-all.js gives each file its own
 const FBMOCK = fs.readFileSync(path.join(__dirname, 'fbmock.js'), 'utf8');
 const FB_URL = /gstatic\.com\/firebasejs\//;
 const SHOTS = process.env.SHOT_DIR || fs.mkdtempSync(path.join(os.tmpdir(), 'fuel-log-shots-'));

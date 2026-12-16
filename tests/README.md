@@ -8,7 +8,7 @@ Run them all from the repo root (fails if any file fails):
 NODE_PATH=$(npm root -g) node tests/run-all.js
 ```
 
-`run-all.js` runs every `tests/*.js` file, with `tests/_cspguard.js` loaded so a Content-Security-Policy violation on any page fails the file, and pins each browser's clock to local midday (set `FUELLOG_TEST_NOW=2026-12-16T00:35` to run at another moment).
+`run-all.js` runs every `tests/*.js` file, with `tests/_cspguard.js` loaded so a Content-Security-Policy violation on any page fails the file, and pins each browser's clock to local midday (set `FUELLOG_TEST_NOW=2026-12-16T00:35` to run at another moment). Files run three at a time, each with its own browser and port (`FUELLOG_TEST_PORT`), and each file's output prints in one piece when it ends; `FUELLOG_TEST_JOBS=1` runs them one after another. The last lines give the time each file took (about 2½ minutes in all three at a time).
 
 ## What each file checks
 
@@ -25,7 +25,8 @@ NODE_PATH=$(npm root -g) node tests/run-all.js
 - `tests/restore-props.js`: seeded junk of every type in every field of a backup, mixed with entries made the way the app makes them: every restored entry opens, edits and deletes in the app, restoring twice adds nothing, valid entries come back exactly; odd ids already on the phone are repaired on open; the one-tap meal limit is reported.
 - `tests/hardening.js`: a malformed one-tap meal or remembered food (restored or already on the phone), re-restoring an entry that was moved to another day, and negative or huge restored numbers.
 - `tests/xss.js`: a script payload in every text field of a restored entry, item, one-tap meal and remembered food (and in Claude's replies) never runs, in any view or sheet.
-- `tests/updates.js`: the "New version" bar for a deploy that changes only index.html (an unchanged page shows nothing, a changed one shows the bar, at most one look every 10 minutes, nothing offline, no CSP violation) and `sw.js` sending that look to the network.
+- `tests/night7.js`: the editor sub-line wording at every size ("½ of the item", "2 × the item", "1 cup × 2"), and with two copies open a read waiting in one copy's queue is never dropped by the other copy before that one has re-read the log.
+- `tests/updates.js`: the "New version" bar for a deploy that changes only index.html (an unchanged page shows nothing, a changed one shows the bar, at most one look every 10 minutes, each look a HEAD request, nothing offline, no CSP violation) and `sw.js` sending that look to the network.
 - `tests/retry.js`: a network error or a busy Claude (529) while online retries the saved read on its own, after a wait and not in a burst; `sw.js` falling back to the saved page on a 404/500; and the "New version" bar.
 - `tests/safety.js`: nothing is removed before what replaces it is saved: "Describe it instead" (by hand and with Claude) and its Undo, Undo on removing a waiting photo, Supper Board "Enter the numbers" (✕ and Esc keep the meal, the next one opens), a failed save while moving an entry to another day, Undo after an edit, restore while read-only, and a photo read with a key that didn't work.
 - `tests/tabs.js`: two copies open in one browser: entries added in both are kept and shown in both, a delete holds against a copy that hadn't seen it, an open sheet isn't redrawn (it catches up when closed), settings, one-tap meals, remembered foods and Supper Board ids from both are kept, Undo after the other copy saved, a 366-day restore followed at once by a reload keeps every day, and a waiting description is sent to Claude once.

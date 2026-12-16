@@ -614,7 +614,7 @@ function fieldAmounts(...fields){
     if (isNaN(r.n)){ toast(r.err); return null; }
     const L = lim ? LIMITS.target[lim] : {}, u = { kcal: 'cal', g: 'g', mg: 'mg', h: 'hours' }[kind];
     if (L.max != null && r.n > L.max){ toast(`${name} should be at most ${fmt(L.max)} ${u}.`); return null; }
-    if (L.min != null && r.n < L.min){ toast(`${name} should be at least ${fmt(L.min)} ${u}.${L.low ? ' ' + L.low : ''}`); return null; }
+    if (L.min != null && r.n < L.min){ toast(`${name} should be at least ${fmt(L.min)} ${u}.${L.minNote ? ' ' + L.minNote : ''}`); return null; }
     out.push(r.n);
   }
   return out;
@@ -654,7 +654,7 @@ const LIMITS = {
   target: { kcal: { min: 800, low: 1200, max: 8000, keep: [100, 20000] }, protein: { max: 500, keep: [0, 2000] }, carbs: { max: 1000, keep: [0, 3000] },
     fat: { max: 400, keep: [0, 2000] }, waterMl: { min: 250, max: 20000, keep: [1, 20000] }, fiber: { max: 1000, keep: [0, 1000] },
     sugar: { max: 2000, keep: [0, 2000] }, sodium: { max: 50000, keep: [0, 50000] },
-    caffeineMax: { min: 1, max: 5000, keep: [0, 5000], low: 'For no limit, turn off Track caffeine.' }, waterEvery: { min: 1, max: 6, keep: [1, 24] },
+    caffeineMax: { min: 1, max: 5000, keep: [0, 5000], minNote: 'For no limit, turn off Track caffeine.' }, waterEvery: { min: 1, max: 6, keep: [1, 24] },
     cutoffHours: { max: 16, keep: [0, 24] }, trainKcal: { max: 5000, keep: [0, 5000] }, trainCarbs: { max: 1000, keep: [0, 1000] } }
 };
 // how a limit reads: "6,000 cal", "600 g protein", "25,000 mg sodium"
@@ -1018,6 +1018,7 @@ async function syncNow(){
     }
     if (queue && takeQueue(queue)) changed = true;
     if (changed) render();
+    if (days && want.days.includes(null)){ fullSyncs++; if (qWait.size) processQueue(); }
   } catch (e){ console.error('Fuel Log: could not re-read the log', e); }
   finally { syncing = false; if (again || stale.days.size || stale.kv.size || stale.queue){ clearTimeout(syncT); syncT = setTimeout(syncNow, 30); } }
 }
@@ -1753,12 +1754,29 @@ function queueLock(fn){
   try { if (navigator.locks && navigator.locks.request) return navigator.locks.request('fuel-log-queue', run); } catch (e){}
   return fn();
 }
+// A queued read whose entry isn't in this copy's log but is in the stored one (another copy just added it) waits, keyed by its id, for the next
+// full re-read (fullSyncs counts them); if the entry still isn't here after that, it's gone and so is the read. If storage can't be read, it waits.
+const qWait = new Map();
+let fullSyncs = 0;
+async function storedEntry(q){
+  const has = v => !!v && Array.isArray(v.entries) && v.entries.some(e => isObj(e) && e.id === q.entryId);
+  try {
+    if (isKey(q.date) && has((await readSome('days', [q.date])).get(q.date))) return true;
+    return (await idbAll('days')).some(([k, v]) => isKey(String(k)) && has(v));
+  } catch (e){ return true; }
+}
 async function readQueue(){
   for (const q of [...S.queue]){
     if (q.error && !retryable(q.error)) continue;
     if (!S.apiKey || navigator.onLine === false) break;
     const found = findEntry(q.entryId);
-    if (!found){ await dequeue(q.id); continue; }
+    if (!found){ // gone from this copy's log; but it may be another copy's new entry that this copy hasn't re-read yet
+      const w = qWait.get(q.id);
+      if (w === fullSyncs) continue;
+      if (w == null && await storedEntry(q)){ qWait.set(q.id, fullSyncs); markStale('days', null); continue; }
+      qWait.delete(q.id); await dequeue(q.id); continue;
+    }
+    qWait.delete(q.id);
     let result, err = null;
     try {
       result = q.mode === 'label' ? await readLabel({ blob: q.blob, caption: q.caption }) : await readMeal({
@@ -2765,7 +2783,8 @@ function readingSheet(R){
 function itemSub(it, x){
   const portion = it.portion || '', vol = it.ml ? waterText(x.ml) : '';
   const said = !!vol && /\d\s*(fl\.?\s*oz|oz|ml|cl|l|cups?|pints?|pt|quarts?|qt|gal)\b/i.test(portion);
-  const lead = portion ? `${portion}${!same(it.mult, 1) ? ` × ${multLabel(it.mult)}` : ''}` : same(it.mult, 1) ? 'portion not given' : `${multLabel(it.mult)} of the item`;
+  const m = +it.mult > 0 ? +it.mult : 1, k = sbFrac(m); // "1 cup × 2", "½ of the item", "2 × the item"
+  const lead = portion ? `${portion}${same(m, 1) ? '' : ` × ${k}`}` : same(m, 1) ? 'portion not given' : m < 1 ? `${k} of the item` : `${k} × the item`;
   return `${lead} · P ${fmt1(x.protein)} · C ${fmt1(x.carbs)} · F ${fmt1(x.fat)}` +
     `${vol && !said ? ` · ${vol}` : ''}${x.caffeine ? ` · ${fmt(x.caffeine)} mg caffeine` : ''}${x.std ? ` · ${fmt1(x.std)} std` : ''}`;
 }
@@ -4188,13 +4207,17 @@ function applyNewVersion(){
 }
 // A deploy that changes only index.html leaves sw.js alone, so the page itself is compared: its fingerprint (ETag, else Last-Modified, else a hash
 // of the text) is recorded at startup and looked up again when the app comes back to the front, at most once every 10 minutes and only online.
+// The headers come from a HEAD request (no download, and no service worker answers it); only a host that sends neither gets the whole page.
 let pageStamp = null, pageChecked = 0;
 const PAGE_CHECK_MS = 600000;
 async function pageFingerprint(){
+  const tagOf = r => r.headers.get('ETag') || r.headers.get('Last-Modified');
+  const h = await fetch('./index.html', { method: 'HEAD', cache: 'no-store' });
+  if (h.ok && tagOf(h)) return 'h:' + tagOf(h);
+  if (!h.ok && h.status !== 405 && h.status !== 501) throw new Error('status ' + h.status); // 405/501: a host without HEAD
   const r = await fetch('./index.html', { cache: 'no-store' });
   if (!r.ok) throw new Error('status ' + r.status);
-  const tag = r.headers.get('ETag') || r.headers.get('Last-Modified');
-  return tag ? 'h:' + tag : 'b:' + hash32(await r.text());
+  return tagOf(r) ? 'h:' + tagOf(r) : 'b:' + hash32(await r.text());
 }
 function checkPage(first){
   if (newVer || navigator.onLine === false || (!first && Date.now() - pageChecked < PAGE_CHECK_MS)) return;

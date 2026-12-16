@@ -39,7 +39,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - Item editor:
     - Changing a drink's volume changes its standard drinks to match (same strength), and a portion that only said the old amount says the new one.
     - The ¼ … 2× chips scale what you logged (the sheet says so); "Other" opens a box for any amount (¾, 2 1/2, 2.5 or 3, up to 1,000×), and the chip then shows it, like ¾.
-    - An item with no portion text and a size chip reads like "½ of the item".
+    - An item with no portion text and a size chip reads like "½ of the item" or "2 × the item"; with portion text, like "1 cup × 2".
     - "Fix it" (type what's off, like "I also had a cookie") changes only what you mention: Claude sees every number of each item, and items it says are unchanged stay exactly as they were, label numbers and decimals included.
     - An exact label item stays exact; the entry as a whole is marked exact only if nothing new was added or changed.
   - Units in number boxes:
@@ -115,7 +115,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - Fuel Facts counts food entries ("1 entry logged plus water" when water is logged too); with only water it says "No food logged yet", and with nothing it says "Nothing logged yet".
 - **Stats.** Daily, weekly and monthly calories, macros, water, alcohol and caffeine, compared with the period before.
 - **New version bar.**
-  - A Home Screen app can stay open for days. When a newer version of Fuel Log has been downloaded, or when you bring the app back to the front and the page on the server has changed since it opened (looked up at most once every 10 minutes, and only online), a small "New version — Tap to reload" bar appears at the top.
+  - A Home Screen app can stay open for days. When a newer version of Fuel Log has been downloaded, or when you bring the app back to the front and the page on the server has changed since it opened (looked up at most once every 10 minutes, and only online; the look asks for the page's headers, not the whole page), a small "New version — Tap to reload" bar appears at the top.
   - It never reloads by itself, hides while a sheet is open, and if you tap it while you're typing it asks you to finish first.
   - Nothing you've logged is affected by reloading.
 - **History.**
@@ -165,12 +165,12 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
     - A one-tap meal or remembered food that a backup got wrong is repaired (or, if it's unusable, left out) instead of breaking Today or Settings, and the app repairs one already on the phone when it opens.
     - If some entries, one-tap meals or remembered foods can't be read at all, the message after a restore says how many.
     - You can have up to 60 one-tap meals: a backup that would go over adds up to 60 and the message says how many were not added ("10 one-tap meals not added (limit 60)").
-- **Open in two places at once.** Fuel Log can be open in two tabs, or as the Home Screen app and in the browser, without one copy overwriting the other.
+- **Open in two places at once.** Fuel Log can be open in two tabs, or as the Home Screen app and in the browser, without one copy overwriting the other. (On iPhone the Home Screen app and Safari keep separate logs, so this is about two Safari tabs there.)
   - Each save stores only what that copy changed, on top of what is stored right then: entries by their id, one-tap meals, remembered foods and Supper Board meals one by one.
   - So an entry added in one copy is kept, and one deleted in the other stays deleted.
   - Settings are saved as a whole, so the copy that saves its settings last wins. If both copies change the same entry, the later save wins.
   - The other copy shows the change within a moment (in a browser without BroadcastChannel, when you switch back to it). While it has a sheet open, such as an entry you're editing, it waits until you close it. Undo still undoes only your own change.
-  - Only one copy at a time sends waiting photos and descriptions to Claude, so none is read twice.
+  - Only one copy at a time sends waiting photos and descriptions to Claude, so none is read twice, and a copy that hasn't caught up yet leaves the other copy's waiting photos alone.
 
 ## Setting it up
 

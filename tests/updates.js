@@ -10,7 +10,7 @@ const fs = require('fs');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 13200 + Math.floor(Math.random() * 400);
+const PORT = +process.env.FUELLOG_TEST_PORT || 13200 + Math.floor(Math.random() * 400); // run-all.js gives each file its own
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const SRC = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
 const MIN = 60000;
@@ -49,11 +49,12 @@ function swAnswers(req){
     const open = async headers => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
       const page = await ctx.newPage();
-      const st = { body: SRC, headers, hits: 0 };
+      const st = { body: SRC, headers, hits: 0, gets: 0 }; // hits: the page itself and each look (a HEAD); gets: every GET
       const errors = [];
       page.on('pageerror', e => errors.push(String(e)));
       page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) errors.push(m.text()); });
-      await page.route('**/index.html', route => { st.hits++; route.fulfill({ status: 200, contentType: 'text/html', body: st.body, headers: st.headers }); });
+      await page.route('**/index.html', route => { const m = route.request().method(); if (m === 'GET') st.gets++;
+        if (m === 'HEAD' || (m === 'GET' && st.gets === 1)) st.hits++; route.fulfill({ status: 200, contentType: 'text/html', body: st.body, headers: st.headers }); });
       await page.goto(URL0); await page.waitForSelector('#describe');
       await until(() => st.hits >= 2); // the page itself, then the startup look
       await page.waitForTimeout(300);
@@ -87,6 +88,7 @@ function swAnswers(req){
       ok(await page.evaluate(() => !!document.getElementById('updReload')), 'with its "Tap to reload" button');
       await page.waitForTimeout(300);
       ok(await page.evaluate(() => window.__still === true), 'nothing reloaded by itself');
+      ok(st.gets === 1, 'each look is a HEAD request: index.html was downloaded only once, by the page itself (' + st.gets + ' GETs)');
       await page.clock.fastForward(11 * MIN);
       const before = st.hits; await refocus(page, 'focus');
       ok(st.hits === before, 'with the bar already showing there is no more looking');
@@ -99,6 +101,7 @@ function swAnswers(req){
       const { ctx, page, st } = await open({});
       await page.clock.fastForward(11 * MIN); await refocus(page, 'visibility');
       ok(st.hits === 3 && !await barShown(page), 'same text: looked, no bar');
+      ok(st.gets === 3, 'with no ETag or Last-Modified each look downloads the text: ' + st.gets + ' GETs');
       st.body = SRC + '\n<!-- next version -->\n';
       await page.clock.fastForward(11 * MIN); await refocus(page, 'visibility');
       ok(await barShown(page), 'different text: the bar shows');

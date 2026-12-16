@@ -10,7 +10,7 @@ const path = require('path');
 const fs = require('fs');
 
 const ROOT = path.resolve(__dirname, '..');
-const PORT = 14700 + Math.floor(Math.random() * 300);
+const PORT = +process.env.FUELLOG_TEST_PORT || 14700 + Math.floor(Math.random() * 300); // run-all.js gives each file its own
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const FBMOCK = fs.readFileSync(path.join(__dirname, 'fbmock.js'), 'utf8');
 const SRC = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
@@ -122,7 +122,7 @@ function staticChecks(){
     ok(await page.waitForSelector('#ibSignOut', { timeout: 5000 }).then(() => true, () => false), 'signed in by email, the inbox is on');
     ok(fbHits >= 3, 'the three Firebase modules loaded from www.gstatic.com');
     await page.evaluate(() => window.__FBM.setUser(null)); await settle();
-    await page.click('#ibStart').catch(() => {}); await page.waitForSelector('#ibGoogle');
+    await page.waitForSelector('#ibStart, #ibGoogle'); if (await page.$('#ibStart')) await page.click('#ibStart'); await page.waitForSelector('#ibGoogle');
     await page.click('#ibGoogle');
     ok(await page.waitForSelector('#ibSignOut', { timeout: 5000 }).then(() => true, () => false), 'signed in with the Google popup');
 
