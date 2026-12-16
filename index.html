@@ -78,7 +78,7 @@ a{color:var(--beet);overflow-wrap:anywhere}
 .vh{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;opacity:0}
 .muted{color:var(--muted)}
 .note{font-size:.7647rem;color:var(--muted)}
-svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+svg.i{width:1.1765em;height:1.1765em;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 
 /* header */
 .top{display:flex;flex-direction:column;gap:12px}
@@ -194,7 +194,7 @@ svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-widt
   text-decoration:none
 }
 .big{padding:18px;font:900 1.1765rem/1.1 var(--display);font-stretch:82%;text-transform:uppercase;letter-spacing:.05em}
-.big svg.i{width:24px;height:24px}
+.big svg.i{width:1.2em;height:1.2em}
 .btn{
   overflow-wrap:anywhere;
   background:var(--card);
@@ -215,6 +215,7 @@ svg.i{width:20px;height:20px;flex:none;fill:none;stroke:currentColor;stroke-widt
 .row2{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(100%,7rem),1fr));gap:10px}
 .row3{display:grid;grid-template-columns:repeat(auto-fit,minmax(5rem,1fr));gap:8px}
 .row3 .btn{font-size:.8235rem;padding:11px 6px;flex-direction:column;gap:3px}
+.row3 .btn svg.i{width:1.4286em;height:1.4286em}
 .coachbtn{background:var(--tint);border-color:var(--beet);color:var(--ink)}
 .wbox{display:flex;flex-wrap:wrap;gap:8px;background:var(--watertint);border-radius:12px;padding:10px 12px 12px}
 .wbox .wl{flex:1 1 100%;font-weight:800;color:var(--water);display:flex;align-items:center;gap:6px}
@@ -506,7 +507,8 @@ body.locked .sh-panel{max-height:min(92%,calc(100% - max(5.5rem, var(--toast-h,0
   </header>
   <main id="view"><p class="note">Opening your log…</p></main>
 </div>
-<div id="sheet" class="sheet" hidden><div class="sh-panel" id="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title"></div></div>
+<div id="sheet" class="sheet" hidden><div class="sh-panel" id="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
+  <div id="sheet-live" class="vh" role="alert" aria-atomic="true"></div></div></div>
 <div id="toast" class="toast" role="status" hidden></div>
 <div id="updbar" class="updbar" role="status" hidden></div>
 <input type="file" id="cam" class="vh" accept="image/*" capture="environment" tabindex="-1" aria-hidden="true">
@@ -2507,7 +2509,7 @@ function settingsView(){
       st.unit)}<div class="seg" role="group" aria-label="Water units"><button type="button" data-act="unit" data-v="oz" ` +
       `aria-pressed="${st.unit === 'oz'}" id="u-oz">oz</button><button type="button" data-act="unit" data-v="ml" ` +
       `aria-pressed="${st.unit === 'ml'}" id="u-ml">ml</button></div></div>
-    <p class="err" id="tErr" hidden></p>
+    <p class="err" id="tErr" role="alert" hidden></p>
     <button type="button" class="primary" data-act="saveTargets" id="saveTargets">Save targets</button>
     ${helperPanel()}
   </section>
@@ -2729,7 +2731,34 @@ function backupDue(){
 // ===================================================================
 // sheets
 // ===================================================================
-const sheetEl = $('#sheet'), panelEl = $('#sheet-panel');
+const sheetEl = $('#sheet'), panelEl = $('#sheet-panel'), liveEl = $('#sheet-live');
+// Sheet errors. renderSheet swaps the sheet's HTML, which a screen reader doesn't announce, so each error's text is also copied into the one live
+// region that stays in the sheet (cleared first, so the same text said again is heard again). An error is spoken when it is new or an action just
+// failed (setErr), not on every render; on a failed action focus goes to the field the error is about, and each error is tied to its field.
+let errFresh = false, errSig = '', errTimer = null;
+const errP = (msg, forId, id = 'sh-err') => msg ? `<p class="err" id="${id}" data-for="${esc(forId || '')}">${esc(msg)}</p>` : '';
+function setErr(R, msg, forId, key = 'error'){ R[key] = msg; R[key + 'For'] = forId || ''; if (msg) errFresh = true; }
+const manualBigField = o => document.getElementById(`mn-${o.k}`) ? `mn-${o.k}` : 'mn-add';
+function announce(msg){
+  clearTimeout(errTimer); liveEl.textContent = '';
+  if (msg) errTimer = setTimeout(() => { liveEl.textContent = msg; }, 60);
+}
+function wireErrors(){
+  const failed = errFresh, errs = [...panelEl.querySelectorAll('.err')];
+  errFresh = false;
+  let first = null;
+  errs.forEach(p => {
+    const f = p.dataset.for ? document.getElementById(p.dataset.for) : null;
+    if (!f) return;
+    if (/^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName)) f.setAttribute('aria-invalid', 'true');
+    f.setAttribute('aria-describedby', [...new Set([...(f.getAttribute('aria-describedby') || '').split(/\s+/).filter(Boolean), p.id])].join(' '));
+    first = first || f;
+  });
+  const msg = errs.map(p => p.textContent.trim()).join(' ');
+  if (failed || msg !== errSig) announce(msg);
+  errSig = msg;
+  if (failed && first) first.focus();
+}
 function openSheet(state){
   if (!S.sheet) lastFocus = document.activeElement;
   S.sheet = state;
@@ -2747,7 +2776,7 @@ function closeSheet(){
   if (S.sheet && S.sheet.kind === 'sb' && S.sbQ[0] === S.sheet.item) sbPutOff(S.sheet.item); // closing the review sheet = "Not now" for that one
   const sb = S.sheet && S.sheet.sb, sbIt = sb && S.sbQ.find(q => q.p.id === sb.p.id);
   if (sbIt) sbPutOff(sbIt); // so is closing its estimate or its numbers before they're added
-  S.sheet = null; sheetEl.hidden = true; panelEl.innerHTML = '';
+  S.sheet = null; sheetEl.hidden = true; setPanel(''); errSig = ''; errFresh = false; announce('');
   document.body.classList.remove('locked');
   document.querySelector('.wrap').inert = false;
   updBar();
@@ -2768,14 +2797,18 @@ function dismissSheet(){
     openSheet(back);
   });
 }
+function setPanel(html){
+  [...panelEl.childNodes].forEach(n => { if (n !== liveEl) n.remove(); });
+  const t = document.createElement('template'); t.innerHTML = html; panelEl.append(t.content);
+}
 function renderSheet(first){
   const R = S.sheet; if (!R) return;
   const a = document.activeElement, fid = a && panelEl.contains(a) ? a.id : null;
   let sel = null; try { if (fid && a.setSelectionRange && typeof a.selectionStart === 'number') sel = [a.selectionStart, a.selectionEnd]; } catch (e){}
   const top = panelEl.scrollTop;
-  panelEl.innerHTML = R.kind === 'reading' ? readingSheet(R) : R.kind === 'edit' ? editSheet(R) : R.kind === 'label' ? labelSheet(R) : R.kind === 'describe' ? describeSheet(R)
+  setPanel(R.kind === 'reading' ? readingSheet(R) : R.kind === 'edit' ? editSheet(R) : R.kind === 'label' ? labelSheet(R) : R.kind === 'describe' ? describeSheet(R)
     : R.kind === 'drinks' ? drinksSheet() : R.kind === 'waterOther' ? waterSheet(R) : R.kind === 'coach' ? coachSheet(R) : R.kind === 'failed' ?
-      failedSheet(R) : R.kind === 'photo' ? photoSheet(R) : R.kind === 'sb' ? sbSheet(R) : R.kind === 'sbPaste' ? sbPasteSheet(R) : '';
+      failedSheet(R) : R.kind === 'photo' ? photoSheet(R) : R.kind === 'sb' ? sbSheet(R) : R.kind === 'sbPaste' ? sbPasteSheet(R) : '');
   if (!first) panelEl.scrollTop = top;
   if (fid){ const el = document.getElementById(fid); if (el){ el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch (e){} } }
   else if (first){
@@ -2783,6 +2816,7 @@ function renderSheet(first){
     if (f) f.focus({ preventScroll: true });
     panelEl.scrollTop = 0;
   }
+  wireErrors();
 }
 const head = (title, closable = true) => `<div class="sh-head"><h2 id="sheet-title">${esc(title)}</h2>${closable ?
   `<button type="button" class="x" data-act="close" id="sh-close" aria-label="Close">✕</button>` : ''}</div>`;
@@ -2855,7 +2889,7 @@ function itemRow(it, i, R){
     </div>
     ${R.multBox === i ? `<div class="addrow multbox"><label class="fld" for="mo-${i}"><span>How many? Like ¾, 2 1/2 or 3</span><input id="mo-${i}" ` +
       `data-bind="multText" autocomplete="off" value="${esc(R.multText || '')}" data-autofocus></label><button type="button" class="btn sm" data-act="multUse" ` +
-      `data-i="${i}" id="mo-use-${i}">Use</button></div>${R.multErr ? `<p class="err" id="mo-err-${i}" role="alert">${esc(R.multErr)}</p>` : ''}` : ''}
+      `data-i="${i}" id="mo-use-${i}">Use</button></div>${errP(R.multErr, `mo-${i}`, `mo-err-${i}`)}` : ''}
     ${R.editing === i ? `<div class="efields">
       <label class="fld wide" for="f-${i}-name"><span>Name</span><input id="f-${i}-name" data-i="${i}" data-f="name" value="${esc(it.name)}" maxlength="80"></label>
       <label class="fld wide" for="f-${i}-portion"><span>Portion</span><input id="f-${i}-portion" data-i="${i}" data-f="portion" value="${esc(it.portion)}" maxlength="60"></label>
@@ -2885,7 +2919,7 @@ function editSheet(R){
     ${S.apiKey ? `<div class="addrow"><input id="ed-fix" data-bind="fix" placeholder="Something off? e.g. “cooked in butter, I ate half”" ` +
       `value="${esc(R.fix || '')}" aria-label="Tell it what's off"><button type="button" class="btn sm" data-act="fixIt" id="fixIt"${R.busy ?
       ' disabled' : ''}>${R.busy ? 'Fixing…' : 'Fix it'}</button></div>` : ''}
-    ${R.fixError ? `<p class="err">${esc(R.fixError)}</p>` : ''}
+    ${errP(R.fixError, 'ed-fix', 'ed-fixerr')}
     <label class="fld" for="ed-caption"><span>Caption</span><input id="ed-caption" data-bind="caption" value="${esc(d.caption || '')}" maxlength="200" placeholder="Optional note"></label>
     ${onlyDrinks ? '' : `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
       `<button type="button" class="chip" data-act="meal" data-v="${k}" aria-pressed="${d.meal === k}" id="ml-${k}">${l}</button>`).join('')}</div>`}
@@ -2894,7 +2928,7 @@ function editSheet(R){
       `value="${esc(R.date)}" max="${todayKey()}"></label></div>
     <div class="tot" id="ed-tot"><b class="num">${fmt(t.kcal)} cal</b><span class="num">Protein ${fmt1(t.protein)} g · Carbs ${fmt1(t.carbs)} g · Fat ${fmt1(t.fat)} g</span></div>
     ${R.isNew ? `<label class="check" for="ed-keep"><input type="checkbox" id="ed-keep" data-bind="keep"${R.keep ? ' checked' : ''}> Save as a one-tap meal</label>` : ''}
-    ${R.bigMsg ? `<p class="err" id="ed-big" role="alert">${esc(R.bigMsg)}</p>` : ''}
+    ${errP(R.bigMsg, R.bigMsgFor, 'ed-big')}
     <button type="button" class="primary" data-act="saveEdit" id="saveEdit"${d.items.length ? '' : ' disabled'}>${R.isNew ?
       `Add to ${esc(dayWord(isKey(R.date) ? R.date : R.date0))}` : existing && existing.e.reviewed === false ? 'Looks right' :
       'Save changes'}</button>
@@ -2956,7 +2990,10 @@ function numBad(t){ const raw = t.value.trim(); return !!raw && isNaN(nutrCheck(
 function fieldErr(t, on){
   t.classList.toggle('bad', on); t.setAttribute('aria-invalid', on ? 'true' : 'false');
   let e = t.parentNode.querySelector('.ferr');
-  if (on && !e){ e = document.createElement('span'); e.className = 'ferr'; e.setAttribute('role', 'alert'); t.parentNode.appendChild(e); }
+  if (on && !e){ e = document.createElement('span'); e.className = 'ferr'; e.id = `${t.id}-err`; e.setAttribute('role', 'alert'); t.parentNode.appendChild(e); }
+  const ids = (t.getAttribute('aria-describedby') || '').split(/\s+/).filter(x => x && x !== `${t.id}-err`);
+  if (on) ids.push(`${t.id}-err`);
+  if (ids.length) t.setAttribute('aria-describedby', ids.join(' ')); else t.removeAttribute('aria-describedby');
   if (e){ if (on) e.textContent = nutrCheck(t.dataset.f, t.value.trim()).err || 'Not a number. Try 12 or 1/2.'; else e.remove(); }
 }
 // an item's numbers and size, to tell which items an edit changed
@@ -2968,9 +3005,9 @@ function saveEdit(){
   if (bad.length){ bad.forEach(t => fieldErr(t, true)); bad[0].focus(); toast("One of the numbers can't be read. Fix it first."); return; }
   // what this sheet set (a new entry's items; an open entry's items whose numbers or size changed) gets the one check on logged amounts
   const big = overLoggedAll(d.items.filter(it => R.isNew || !(R.orig || []).includes(amtSig(it)))), sig = JSON.stringify(d.items.map(amtSig));
-  if (big && big.o.max){ R.bigOk = ''; R.bigMsg = loggedMax(big.it, big.o); renderSheet(); return; }
+  if (big && big.o.max){ R.bigOk = ''; setErr(R, loggedMax(big.it, big.o), 'saveEdit', 'bigMsg'); renderSheet(); return; }
   if (big && R.bigOk !== sig){
-    R.bigOk = sig; R.bigMsg = `${loggedAsk(big.it, big.o)} Tap ${R.isNew ? 'Add again to log' : 'Save again to keep'} it.`; renderSheet(); return;
+    R.bigOk = sig; setErr(R, `${loggedAsk(big.it, big.o)} Tap ${R.isNew ? 'Add again to log' : 'Save again to keep'} it.`, 'saveEdit', 'bigMsg'); renderSheet(); return;
   }
   const items = d.items.map(it => { const o = { ...it }; delete o.edited; delete o.remember; return o; });
   const foodsBack = foodsSnapshot(d.items), learned = learnFrom(d.items);
@@ -3052,7 +3089,7 @@ function labelSheet(R){
       `<button type="button" class="chip" data-act="labelMeal" data-v="${k}" aria-pressed="${R.meal === k}" ` +
       `id="lm-${k}">${l}</button>`).join('')}</div>` : ''}
     <div class="tot" id="lb-tot"><b class="num">${fmt(x.kcal)} cal</b><span class="num">Protein ${fmt1(x.protein)} g · Carbs ${fmt1(x.carbs)} g · Fat ${fmt1(x.fat)} g</span></div>
-    ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
+    ${errP(R.error, R.errorFor)}
     <button type="button" class="primary" data-act="saveLabel" id="saveLabel">Add to ${esc(dayWord(R.date))}</button>`;
 }
 const swapNote = R => R.replaces && findEntry(R.replaces) ? '<p class="note" id="ds-swap">This takes the place of the photo, at its day, time and meal. ' +
@@ -3082,7 +3119,7 @@ function describeSheet(R){
       ${dayChips(R)}${m.drink && !R.sb ? '' : `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
         `<button type="button" class="chip" data-act="manualMeal" data-v="${k}" aria-pressed="${R.meal === k}" ` +
         `id="mm-${k}">${l}</button>`).join('')}</div>`}
-      ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
+      ${errP(R.error, R.errorFor)}
       ${R.use ? `<div id="mn-usebox"><button type="button" class="btn" data-act="manualUse" id="mn-use">Use ${fmt(R.use.kcal)} cal</button>` +
         `<p class="note" id="mn-usenote">${esc(R.use.note)}</p></div>` : ''}
       ${swapNote(R)}<button type="button" class="primary" data-act="addManual" id="mn-add">Add to ${esc(dayWord(R.sb ? R.sb.date : R.date || S.date))}</button>
@@ -3096,7 +3133,7 @@ function describeSheet(R){
       " You're offline, so it'll be read when you're back online." : ''}</p>
     ${R.late ? `${dayChips(R)}<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
       `<button type="button" class="chip" data-act="manualMeal" data-v="${k}" aria-pressed="${R.meal === k}" id="mm-${k}">${l}</button>`).join('')}</div>` : ''}
-    ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}${swapNote(R)}
+    ${errP(R.error, R.errorFor)}${swapNote(R)}
     <button type="button" class="primary" data-act="readText" id="ds-read">${navigator.onLine === false || S.settings.quick ? 'Add it' : 'Read it'}</button>
     <button type="button" class="linkish" data-act="manualMode" id="ds-manual">Enter the numbers myself</button>`;
 }
@@ -3114,7 +3151,7 @@ function waterSheet(R){
     <label class="fld" for="wo-amt"><span>How much?</span><span class="in"><input id="wo-amt" data-bind="amt" inputmode="decimal" ` +
       `autocomplete="off" value="${esc(R.amt)}" data-autofocus aria-describedby="wo-note"><span class="u">${esc(S.settings.unit)}</span></span></label>
     <p class="note" id="wo-note">A plain number is ${esc(S.settings.unit)}. You can also type 500 ml, 33 cl, 1 L, 16 oz or 2 cups.</p>
-    ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
+    ${errP(R.error, R.errorFor)}
     <button type="button" class="primary" data-act="addWaterOther" id="wo-add">Add water</button>`;
 }
 
@@ -3151,7 +3188,7 @@ function coachSheet(R){
       `<button type="button" data-act="coachMode" data-v="${k}" aria-pressed="${R.mode === k}" id="cm-${k}">${l}</button>`).join('')}</div>
     <p class="note num">Left ${S.date === todayKey() ? 'today' : `on ${esc(dayWord(S.date))}`}: ${fmt(r.kcal)} cal · ${fmt(r.protein)} g protein · ${fmt(r.carbs)} g carbs · ${fmt(r.fat)} g fat</p>
     ${body}
-    ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
+    ${errP(R.error, R.errorFor)}
     ${R.result ? coachResult(R) : ''}`;
 }
 function coachResult(R){
@@ -3208,16 +3245,16 @@ async function coachGo(){
   if (R.mode === 'snack' && (!S.apiKey || navigator.onLine === false)){
     const ideas = ownSnacks();
     if (!ideas.length){
-      R.error = navigator.onLine === false ? "You're offline and don't have any saved foods yet to suggest from." :
-        'Add your Claude API key in Settings for snack ideas.';
+      setErr(R, navigator.onLine === false ? "You're offline and don't have any saved foods yet to suggest from." :
+        'Add your Claude API key in Settings for snack ideas.');
       renderSheet();
       return;
     }
     R.result = { ideas }; R.resMode = 'snack'; renderSheet(); return;
   }
-  if (!S.apiKey){ R.error = errText({ kind: 'nokey' }); renderSheet(); return; }
-  if (navigator.onLine === false){ R.error = 'This needs a connection. Try again when you’re back online.'; renderSheet(); return; }
-  if ((R.mode === 'fit' || R.mode === 'howmuch') && !R.text.trim() && !R.photos.length){ R.error = 'Type what it is, or snap a photo.'; renderSheet(); return; }
+  if (!S.apiKey){ setErr(R, errText({ kind: 'nokey' })); renderSheet(); return; }
+  if (navigator.onLine === false){ setErr(R, 'This needs a connection. Try again when you’re back online.'); renderSheet(); return; }
+  if ((R.mode === 'fit' || R.mode === 'howmuch') && !R.text.trim() && !R.photos.length){ setErr(R, 'Type what it is, or snap a photo.', 'co-text'); renderSheet(); return; }
   R.busy = true; renderSheet();
   readCtl = new AbortController();
   const mode = R.mode;
@@ -3296,13 +3333,13 @@ Suggest 4 snacks that fit what's left and suit the time of day. Put foods this p
     R.resMode = mode;
   } catch (e){
     if (e && e.kind === 'cancel'){ R.busy = false; return; }
-    R.error = errText(e && e.kind ? e : { kind: 'api' });
+    setErr(R, errText(e && e.kind ? e : { kind: 'api' }));
     if (mode === 'snack' && e && retryable(e)){
       const ideas = ownSnacks();
       if (ideas.length){
         R.result = { ideas };
         R.resMode = 'snack';
-        R.error = 'Claude is unavailable, so these come from foods you already eat.';
+        setErr(R, 'Claude is unavailable, so these come from foods you already eat.');
       }
       }
   }
@@ -3867,16 +3904,16 @@ function sbPasteTap(){
 }
 function sbReadBox(){
   const R = S.sheet, found = sbFind(($('#sb-text') || {}).value || R.text);
-  if (!found.length){ R.error = "Couldn't find a Supper Board meal in that. In Supper Board, tap Send to Fuel Log, then paste it here."; renderSheet(); return; }
+  if (!found.length){ setErr(R, "Couldn't find a Supper Board meal in that. In Supper Board, tap Send to Fuel Log, then paste it here.", 'sb-text'); renderSheet(); return; }
   const r = queueSupperBoard(found, 'paste');
-  if (!r.queued){ R.error = sbMessage(r) || 'Nothing to add.'; renderSheet(); }
+  if (!r.queued){ setErr(R, sbMessage(r) || 'Nothing to add.', 'sb-text'); renderSheet(); }
   else if (r.dups || r.bad || r.update) toast(sbMessage(r));
 }
 function sbPasteSheet(R){
   return `${head('Paste from Supper Board')}
     <p class="note">${R.hint ? "Fuel Log couldn't read your clipboard, or nothing from Supper Board was on it. " : ''}In Supper Board, tap Send to Fuel Log, then paste the text here.</p>
     <label class="fld" for="sb-text"><span>Paste here</span><textarea id="sb-text" data-bind="text" data-autofocus placeholder="Supper Board → Fuel Log: …">${esc(R.text)}</textarea></label>
-    ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
+    ${errP(R.error, R.errorFor)}
     <button type="button" class="primary" data-act="sbRead" id="sb-read">Read it</button>`;
 }
 function sbBanner(){
@@ -3928,7 +3965,7 @@ function sbBack(sb, msg){
   const it = S.sbQ.find(q => q.p.id === sb.p.id) || sb.item || { p: sb.p, source: sb.source };
   S.sbQ = [it, ...S.sbQ.filter(q => q !== it)]; // it never left the queue; it's the one reviewed again
   sbReview();
-  if (msg && S.sheet){ S.sheet.error = msg; renderSheet(); }
+  if (msg && S.sheet){ setErr(S.sheet, msg); renderSheet(); }
 }
 const sbServ = R => amountIn(R.servings, 'count');
 // what the totals box says when the servings can't be used
@@ -3965,7 +4002,7 @@ function sbSheet(R){
       'is more than Fuel Log accepts' : "can't be right"}. ` : "Supper Board didn't send numbers for this one. "}${S.apiKey ?
       'Claude can estimate them from the recipe, and you check the estimate before it is added.' :
       'Enter the numbers yourself, or add your Claude API key in Settings to have them estimated.'}</p>`}
-    ${R.error ? `<p class="err">${esc(R.error)}</p>` : ''}
+    ${errP(R.error, R.errorFor)}
     ${ps ? `<button type="button" class="primary" data-act="sbAdd" id="sb-add"${n > 0 && n <= LIMITS.sb.servings ? '' : ' disabled'}>Add to ${esc(dayWord(day))}</button>`
       : S.apiKey ? `<button type="button" class="primary" data-act="sbEstimate" id="sb-est"${n > 0 && n <= LIMITS.sb.servings ? '' :
         ' disabled'}>Estimate with Claude</button><button type="button" class="btn" data-act="sbManual" id="sb-man">Enter the numbers myself</button>`
@@ -3975,7 +4012,8 @@ function sbSheet(R){
 }
 function sbReadServings(R){
   const r = sbServ(R), n = r.n;
-  if (!(n > 0 && n <= LIMITS.sb.servings)){ R.error = isNaN(n) && String(R.servings || '').trim() ? r.err : `Servings must be a number above 0, at most ${LIMITS.sb.servings} (like 1.5 or 1/2).`;
+  if (!(n > 0 && n <= LIMITS.sb.servings)){
+    setErr(R, isNaN(n) && String(R.servings || '').trim() ? r.err : `Servings must be a number above 0, at most ${LIMITS.sb.servings} (like 1.5 or 1/2).`, 'sb-serv');
     renderSheet(); return 0; }
   return n;
 }
@@ -3984,8 +4022,8 @@ function sbAdd(){
   const n = sbReadServings(R); if (!n) return;
   const name = (R.name || '').trim().slice(0, 80) || p.name, date = sbDay(R), one = sbItem(p, n, R.addOn, name);
   const big = overLogged(one), sig = JSON.stringify([n, !!R.addOn, one.kcal]);
-  if (big && big.max){ R.error = loggedMax(one, big); renderSheet(); return; }
-  if (big && R.bigOk !== sig){ R.bigOk = sig; R.error = `${loggedAsk(one, big)} Tap Add again to log it.`; renderSheet(); return; }
+  if (big && big.max){ setErr(R, loggedMax(one, big), 'sb-serv'); renderSheet(); return; }
+  if (big && R.bigOk !== sig){ R.bigOk = sig; setErr(R, `${loggedAsk(one, big)} Tap Add again to log it.`, 'sb-serv'); renderSheet(); return; }
   const e = makeEntry(date, 'meal', [one], { title: name, meal: R.meal, src: 'supperboard', sbId: p.id, exact: false, reviewed: true });
   addEntry(date, e, true);
   sbDone(p.id);
@@ -3996,7 +4034,7 @@ function sbAdd(){
 }
 function sbEstimate(){
   const R = S.sheet, p = R.p, n = sbReadServings(R); if (!n) return;
-  if (navigator.onLine === false){ R.error = "You're offline. Try again when you're back online, or enter the numbers yourself."; renderSheet(); return; }
+  if (navigator.onLine === false){ setErr(R, "You're offline. Try again when you're back online, or enter the numbers yourself."); renderSheet(); return; }
   const text = sbDescribeText({ ...p, name: (R.name || '').trim() || p.name }, n);
   readNow({ text, caption: '', mode: 'meal', date: sbDay(R), meal: R.meal, sb: { p: { ...p, name: (R.name || '').trim().slice(0, 80) || p.name }, source: R.source, item: R.item, servings: n } });
 }
@@ -4201,10 +4239,10 @@ function inboxPanel(){
     <p class="note">Signed in on this phone only. Backups and copies don't include it.</p>`;
   else if (st === 'loading') body = `<p class="note">Connecting…</p>`;
   else if (st === 'offline') body = `${intro}<p class="note">You're offline. Fuel Log connects when you're back online.</p>`;
-  else if (st === 'error') body = `${intro}<p class="err">The sign-in couldn't load. Check your connection and try again.</p>` +
+  else if (st === 'error') body = `${intro}<p class="err" role="alert">The sign-in couldn't load. Check your connection and try again.</p>` +
     `<button type="button" class="btn" data-act="ibStart" id="ibStart">Try again</button>`;
   else if (st === 'signedout') body = `${intro}
-    ${IB.err ? `<p class="err" id="ibErr">${esc(IB.err)}</p>` : ''}
+    ${IB.err ? `<p class="err" id="ibErr" role="alert">${esc(IB.err)}</p>` : ''}
     <button type="button" class="primary" data-act="ibGoogle" id="ibGoogle"${dis}>Sign in with Google</button>
     ${standalone() ? `<button type="button" class="linkish" data-act="ibRedirect" id="ibRedirect"${dis}>Google didn't come back? Sign in on a full page</button>` : ''}
     <h3>Or with email and password</h3>
@@ -4215,7 +4253,7 @@ function inboxPanel(){
     <p class="note">${standalone() ?
       'In the Home Screen app, Google sign-in sometimes doesn’t come back. Email and password always works, if your Supper Board account has a password.' :
       'Sign in here in the app you log with: the Home Screen app and Safari keep separate sign-ins.'}</p>`;
-  else body = `${intro}${IB.err ? `<p class="err" id="ibErr">${esc(IB.err)}</p>` : ''}<button type="button" class="btn" data-act="ibStart" id="ibStart">Sign in</button>
+  else body = `${intro}${IB.err ? `<p class="err" id="ibErr" role="alert">${esc(IB.err)}</p>` : ''}<button type="button" class="btn" data-act="ibStart" id="ibStart">Sign in</button>
     <p class="note">Optional. Paste from Supper Board works without it.</p>`;
   return `<section class="card" id="inboxCard"><h2>Supper Board inbox</h2>${body}</section>`;
 }
@@ -4300,10 +4338,10 @@ document.addEventListener('click', ev => {
     case 'waterOther': openSheet({ kind: 'waterOther', amt: '', error: '' }); break;
     case 'addWaterOther': {
       const raw = String(R.amt || '').trim(), r = amountIn(raw, 'vol', st.unit), ml = r.n;
-      if (raw && isNaN(ml)){ R.error = r.err; renderSheet(); break; }
-      if (!(ml > 0)){ R.error = 'Enter an amount above 0, like 12 or 1/2.'; renderSheet(); break; }
-      if (tinyMl(raw, ml)){ R.error = tinyMl(raw, ml); renderSheet(); break; }
-      if (ml > LIMITS.drinkMl.max){ R.error = tooMuchMl(); renderSheet(); break; }
+      if (raw && isNaN(ml)){ setErr(R, r.err, 'wo-amt'); renderSheet(); break; }
+      if (!(ml > 0)){ setErr(R, 'Enter an amount above 0, like 12 or 1/2.', 'wo-amt'); renderSheet(); break; }
+      if (tinyMl(raw, ml)){ setErr(R, tinyMl(raw, ml), 'wo-amt'); renderSheet(); break; }
+      if (ml > LIMITS.drinkMl.max){ setErr(R, tooMuchMl(), 'wo-amt'); renderSheet(); break; }
       closeSheet(); addWater(Math.round(ml)); break;
     }
     case 'undoWater': {
@@ -4348,7 +4386,7 @@ document.addEventListener('click', ev => {
     case 'manualDt': R.manual.dtype = b.dataset.v; renderSheet(); break;
     case 'readText': {
       const text = (R.text || '').trim();
-      if (!text){ R.error = 'Type what you ate or drank first.'; renderSheet(); break; }
+      if (!text){ setErr(R, 'Type what you ate or drank first.', 'ds-text'); renderSheet(); break; }
       const at = R.late ? { date: R.date, t: entryTime(R.date, R.meal), meal: R.meal } : { date: R.date, t: R.t, meal: R.replaces ? R.meal : '' }, old = R.replaces;
       if (navigator.onLine === false || st.quick){
         closeSheet();
@@ -4371,34 +4409,36 @@ document.addEventListener('click', ev => {
     case 'addManual': {
       const m = R.manual, n = k => String(m[k] || '').trim() ? nutrCheck(k, m[k]).n : 0, use = R.useNow;
       R.useNow = null;
-      if (!String(m.name || '').trim()){ R.error = 'Give it a name.'; renderSheet(); break; }
+      if (!String(m.name || '').trim()){ setErr(R, 'Give it a name.', 'mn-name'); renderSheet(); break; }
       const badK = NUTR.find(k => isNaN(n(k)));
-      if (badK){ R.error = nutrCheck(badK, m[badK]).err; renderSheet(); break; }
+      if (badK){ setErr(R, nutrCheck(badK, m[badK]).err, `mn-${badK}`); renderSheet(); break; }
       const drink = !R.sb && !!m.drink;
       let ml = 0, abv = 0;
       if (drink){
         const a = amountIn(m.amt, 'vol', S.settings.unit);
-        if (!String(m.amt || '').trim() || isNaN(a.n) || !(a.n > 0)){ R.error = String(m.amt || '').trim() && a.err ? a.err : 'How much is the drink? Like 12 oz or 350 ml.'; renderSheet(); break; }
-        if (tinyMl(m.amt, a.n)){ R.error = tinyMl(m.amt, a.n); renderSheet(); break; }
-        if (a.n > LIMITS.drinkMl.max){ R.error = tooMuchMl(); renderSheet(); break; }
+        if (!String(m.amt || '').trim() || isNaN(a.n) || !(a.n > 0)){
+          setErr(R, String(m.amt || '').trim() && a.err ? a.err : 'How much is the drink? Like 12 oz or 350 ml.', 'mn-amt'); renderSheet(); break;
+        }
+        if (tinyMl(m.amt, a.n)){ setErr(R, tinyMl(m.amt, a.n), 'mn-amt'); renderSheet(); break; }
+        if (a.n > LIMITS.drinkMl.max){ setErr(R, tooMuchMl(), 'mn-amt'); renderSheet(); break; }
         ml = Math.round(a.n);
         if (m.alc){
           const L = LIMITS.abv, v = amountIn(String(m.abv || '').replace('%', ''), 'num');
           if (!String(m.abv || '').trim() || isNaN(v.n) || v.n < L.min || v.n > L.max){
-            R.error = `What's the strength? A % between ${L.min} and ${L.max}, like 5 or 7.5.`; renderSheet(); break;
+            setErr(R, `What's the strength? A % between ${L.min} and ${L.max}, like 5 or 7.5.`, 'mn-abv'); renderSheet(); break;
           }
           abv = v.n;
         }
-      } else if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ R.error = 'Enter at least the calories.'; renderSheet(); break; }
+      } else if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ setErr(R, 'Enter at least the calories.', 'mn-kcal'); renderSheet(); break; }
       const it = { name: m.name.trim().slice(0, 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : drink ? waterText(ml) : '', kind: drink ? 'drink' : 'food', ml };
       if (drink) it.dtype = abv ? 'other' : m.dtype || dtypeGuess(it.name);
       if (abv){ it.alcohol = true; it.std = Math.round(ml * abv / 100 * 0.789 / 14 * 100) / 100; }
       for (const k of NUTR) it[k] = n(k);
-      const huge = overLogged(it); if (huge && huge.max){ R.error = loggedMax(it, huge); renderSheet(); break; }
+      const huge = overLogged(it); if (huge && huge.max){ setErr(R, loggedMax(it, huge), manualBigField(huge)); renderSheet(); break; }
       const why = typedChecks(it, ml, abv, k => !!String(m[k] || '').trim()), sig = JSON.stringify([ml, abv, ...ITEM_NUM.map(k => it[k])]);
       if (use) it.est = use.est; // "Use N cal" is an estimate: the entry isn't exact and the item says which numbers were estimated
       if (why.text.length && R.confirmOk !== sig && !use){
-        R.confirmOk = sig; R.use = why.use; R.error = `${why.text.join(' ')} Tap Add again to log it${why.use ? ' as typed' : ''}.`; renderSheet(); break;
+        R.confirmOk = sig; R.use = why.use; setErr(R, `${why.text.join(' ')} Tap Add again to log it${why.use ? ' as typed' : ''}.`, 'mn-add'); renderSheet(); break;
       }
       const date = R.sb ? R.sb.date : R.date || S.date, sb = R.sb, old = R.replaces;
       const e = makeEntry(date, drink ? 'drink' : 'meal', [it], { title: it.name.slice(0, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual',
@@ -4507,7 +4547,7 @@ document.addEventListener('click', ev => {
     case 'close': dismissSheet(); break;
     case 'mult': {
       const it = R.draft.items[i], m = MULTS[+b.dataset.v], o = it && overLogged({ ...it, mult: m }); if (!it) break;
-      if (o && o.max) R.bigMsg = loggedMax({ ...it, mult: m }, o); else { it.mult = m; R.bigMsg = ''; }
+      if (o && o.max) setErr(R, loggedMax({ ...it, mult: m }, o), `m-${i}-${b.dataset.v}`, 'bigMsg'); else { it.mult = m; R.bigMsg = ''; }
       R.multBox = -1; renderSheet(); break;
     }
     case 'multOther': {
@@ -4517,8 +4557,8 @@ document.addEventListener('click', ev => {
     case 'multUse': {
       const it = R.draft.items[i], raw = String(R.multText || '').trim(), r = amountIn(raw, 'count'), M = LIMITS.mult; if (!it) break;
       const sized = { ...it, mult: r.n }, o = r.n >= M.min ? overLogged(sized) : null;
-      R.multErr = !raw || isNaN(r.n) ? 'Type how many, like ¾, 2 1/2 or 3.' : !(r.n > 0) ? 'Type an amount above 0, like ¾ or 2.' :
-        r.n < M.min ? 'At least ⅛ of the item. For less, change its numbers with Edit.' : o && o.max ? loggedMax(sized, o) : '';
+      setErr(R, !raw || isNaN(r.n) ? 'Type how many, like ¾, 2 1/2 or 3.' : !(r.n > 0) ? 'Type an amount above 0, like ¾ or 2.' :
+        r.n < M.min ? 'At least ⅛ of the item. For less, change its numbers with Edit.' : o && o.max ? loggedMax(sized, o) : '', `mo-${i}`, 'multErr');
       if (!R.multErr){ it.mult = r.n; R.multBox = -1; R.bigMsg = ''; }
       renderSheet(); break;
     }
@@ -4564,7 +4604,7 @@ document.addEventListener('click', ev => {
         R.draft.confidence = r.confidence;
         R.draft.exact = !!R.draft.exact && r.allKept;
         R.fix = '';
-      }).catch(e => { if (S.sheet === R && !(e && e.kind === 'cancel')) R.fixError = errText(e && e.kind ? e : { kind: 'api' }); })
+      }).catch(e => { if (S.sheet === R && !(e && e.kind === 'cancel')) setErr(R, errText(e && e.kind ? e : { kind: 'api' }), 'ed-fix', 'fixError'); })
         .finally(() => { readCtl = null; if (S.sheet === R){ R.busy = false; renderSheet(); } });
       break;
     }
@@ -4585,15 +4625,15 @@ document.addEventListener('click', ev => {
     case 'labelMeal': R.meal = b.dataset.v; R.mealSet = true; renderSheet(); break;
     case 'saveLabel': {
       const custom = String(R.custom || '').trim(), r = custom ? amountIn(custom, 'count') : { n: 0 }, typed = r.n;
-      if (custom && !(typed > 0)){ R.error = r.err || 'Servings should be a number above 0, like 1.5 or 1/2.'; renderSheet(); break; }
+      if (custom && !(typed > 0)){ setErr(R, r.err || 'Servings should be a number above 0, like 1.5 or 1/2.', 'lb-custom'); renderSheet(); break; }
       const SV = LIMITS.servings;
-      if (typed > SV.max){ R.error = `Servings should be at most ${fmt(SV.max)}. Check the number.`; renderSheet(); break; }
+      if (typed > SV.max){ setErr(R, `Servings should be at most ${fmt(SV.max)}. Check the number.`, 'lb-custom'); renderSheet(); break; }
       const servings = typed || R.servings || 1, it = { ...R.item, name: (R.name || R.item.name).trim().slice(0, 80) || 'Packaged food', mult: servings };
       const big = overLogged(it);
-      if (big && big.max){ R.error = loggedMax(it, big); renderSheet(); break; }
+      if (big && big.max){ setErr(R, loggedMax(it, big), typed ? 'lb-custom' : 'saveLabel'); renderSheet(); break; }
       if (big && R.bigOk !== servings){
         const what = servings > LIMITS.mult.warn ? `${fmt1(servings)} servings` : limText(big.k, big.v);
-        R.bigOk = servings; R.error = `That's a lot — ${what}? Tap Add again to log it.`; renderSheet(); break;
+        R.bigOk = servings; setErr(R, `That's a lot — ${what}? Tap Add again to log it.`, typed ? 'lb-custom' : 'saveLabel'); renderSheet(); break;
       }
       const e = makeEntry(R.date, typeOf([it]), [it], {
         title: it.name.slice(0, 40),

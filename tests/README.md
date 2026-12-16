@@ -15,6 +15,7 @@ NODE_PATH=$(npm root -g) node tests/run-all.js
 - `tests/amounts.js` checks typed amounts (1/2, 1 1/2, ½, 1,5), the units every kind of box takes or refuses (water "Other" in both settings, servings, nutrients, Settings, the item editor) and the Supper Board add-on calories.
 - `tests/a11y.js`: keyboard, focus and screen-reader checks.
 - `tests/zoom.js`: layout at 200% zoom and iOS Larger Text.
+- `tests/announce.js`: every error in every sheet is in the sheet's live region, tied to its field (aria-describedby, aria-invalid) and focused on a failed action, said once per failure and not on a plain redraw; the add buttons' icons grow at 200% text.
 - `tests/dates.js`: day boundaries, dates and times.
 - `tests/numbers.js`: saved "your numbers" apply only to the same portion, and label amounts keep their decimals.
 - `tests/fixes.js`: typed amounts with units and "k", editor number-field errors, "servings per container", long names cut at a word, standard-food sodium, "I ate half" with saved numbers, retry backoff, and the bundled fonts.
