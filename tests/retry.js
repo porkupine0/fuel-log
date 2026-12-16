@@ -1,4 +1,4 @@
-// Night 3: queued Claude reads retry by themselves after a network error and after a busy 529 (no retry storm), sw.js falls back to the
+// Queued Claude reads retry by themselves after a network error and after a busy 529 (no retry storm), sw.js falls back to the
 // saved page on a 404/500, and the "New version" bar appears only on a signal and reloads only when tapped. Claude is mocked.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/retry.js
 const { chromium } = require('playwright');

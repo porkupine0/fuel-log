@@ -1,4 +1,4 @@
-// Property test for restore (night 5 review #3 and #6): seeded junk of every JSON type in every field a backup can carry, mixed
+// Property test for restore: seeded junk of every JSON type in every field a backup can carry, mixed
 // with entries, one-tap meals and remembered foods made the way the app makes them. After a restore: every entry shown on any day
 // opens, edits and deletes in the app; restoring the same file again adds nothing; every valid value comes back exactly; no script
 // errors. Also: odd ids already on the phone are repaired on load, and the one-tap meal limit is reported. The clock and time zone

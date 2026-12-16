@@ -6,6 +6,9 @@ const pw = require('playwright');
 
 const G = global.__cspGuard || (global.__cspGuard = { violations: [], expected: new WeakMap(), wrapped: false });
 const CSP_RE = /Content[- ]Security[- ]Policy|\[csp-guard\]/i;
+// Every context also starts with its clock pinned to local midday (today's date), so the app's after-midnight defaults never depend on when the
+// suite runs. FUELLOG_TEST_NOW (e.g. 2026-12-16T00:35) pins another moment; a test sets its own time with page.clock.install, which replaces this.
+const PINNED = () => process.env.FUELLOG_TEST_NOW ? new Date(process.env.FUELLOG_TEST_NOW) : (d => (d.setHours(12, 0, 0, 0), d))(new Date());
 const INIT = `addEventListener('securitypolicyviolation', e => console.error('[csp-guard] ' + (e.effectiveDirective || e.violatedDirective) +
   ' blocked ' + (e.blockedURI || 'inline') + ' at ' + location.href), true);`;
 
@@ -22,6 +25,7 @@ async function watchContext(ctx){
   if (ctx.__cspWatched) return ctx;
   ctx.__cspWatched = true;
   await ctx.addInitScript(INIT);
+  await ctx.clock.install({ time: PINNED() });
   ctx.pages().forEach(watchPage);
   ctx.on('page', watchPage);
   return ctx;

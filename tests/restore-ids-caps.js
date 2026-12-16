@@ -1,7 +1,7 @@
-// Night 5, builder 3: restored entries with a numeric id still open and delete, per-item number caps match the README, water "Other" in oz
+// Restored entries with a numeric id still open and delete, per-item number caps match the README, water "Other" in oz
 // questions a tiny unit-less amount and takes gal/qt/pt, dead code is gone, the target helper's protein uses a reference weight, the item
 // editor says its number boxes are per 1× and shows what is logged, and a Supper Board entry's portion text names the protein add-on.
-// Run from the repo root:  NODE_PATH=$(npm root -g) node tests/night5b.js     (Claude is mocked; nothing leaves the machine)
+// Run from the repo root:  NODE_PATH=$(npm root -g) node tests/restore-ids-caps.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const fs = require('fs');
@@ -13,7 +13,7 @@ const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const pad = n => String(n).padStart(2, '0');
 const d0 = new Date(), TODAY = `${d0.getFullYear()}-${pad(d0.getMonth() + 1)}-${pad(d0.getDate())}`;
 const noon = new Date(d0.getFullYear(), d0.getMonth(), d0.getDate(), 12).getTime();
-const SHOTS = process.env.NIGHT5_SHOTS || '';
+const SHOTS = process.env.FUELLOG_SHOTS || '';
 
 let failed = 0;
 const ok = (cond, msg) => { if (cond) console.log('  ok   ' + msg); else { failed++; console.log('  FAIL ' + msg); } };

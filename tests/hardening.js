@@ -1,4 +1,4 @@
-// Regression tests for restore hardening (night 2 review #2, #4, #12): a malformed one-tap meal or remembered food, whether restored
+// Regression tests for restore hardening: a malformed one-tap meal or remembered food, whether restored
 // or already on the phone, can't break Today or Settings; an entry moved to another day isn't duplicated by restoring the same backup
 // again; restored numbers are clamped (no negative day totals). Claude is mocked (nothing leaves the test).
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/hardening.js

@@ -1,4 +1,4 @@
-// Night 3 (targets, Supper Board queue, wording): the target helper counts workouts once and never changes saved targets by itself, the Today banner's
+// Targets, Supper Board queue, wording: the target helper counts workouts once and never changes saved targets by itself, the Today banner's
 // "Not now" keeps queued Supper Board meals, "2% milk" is a full portion but "50% of the pizza" is half, "1 / 2" amounts, one first-run card, one cost line.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/targets.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');

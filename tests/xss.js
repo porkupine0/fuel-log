@@ -1,5 +1,5 @@
 // Injection tests: a payload in every string field of a restored entry, item, one-tap meal and remembered food (and in Claude's replies)
-// must never run or add markup, in any view or sheet, and nothing may break. Night 2 review #1 and its follow-up. Claude is mocked.
+// must never run or add markup, in any view or sheet, and nothing may break. Claude is mocked.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/xss.js
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -70,7 +70,7 @@ const ADVICE_REPLY = { ...MEAL_REPLY, verdict: pi('verdict'), headline: pi('head
     };
     const closeSheet = async () => { if (await page.locator('#sh-close').count()){ await page.click('#sh-close'); await settle(); } };
 
-    // ---------------------------------------------------- the original check: confidence (night 2 review #1)
+    // ---------------------------------------------------- the original check: confidence 
     {
       const bk = { kind: 'fuel-log-backup', version: 1, days: [{ date: TODAY, entries: [{ id: 'xc', t: Date.now(), type: 'meal', meal: 'dinner',
         title: 'Soup', note: 'n', exact: false, confidence: P, items: [{ name: 'soup', kind: 'food', kcal: 100 }] }] }] };

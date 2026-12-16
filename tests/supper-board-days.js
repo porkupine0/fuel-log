@@ -1,6 +1,6 @@
 // Supper Board meals from an earlier plan day can go on Today, the portion text says what was eaten, the item editor says what its chips scale,
 // date/time boxes stay inside their sheet or card at every phone width and text size, and a hand-typed drink counts as water.
-// Run from the repo root:  NODE_PATH=$(npm root -g) node tests/night4.js     (Claude is mocked; nothing leaves the machine)
+// Run from the repo root:  NODE_PATH=$(npm root -g) node tests/supper-board-days.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const path = require('path');
@@ -10,7 +10,7 @@ const PORT = 11200 + Math.floor(Math.random() * 400);
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const pad = n => String(n).padStart(2, '0');
 const keyOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-const now = new Date(), TODAY = keyOf(now), PLAN = keyOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 3));
+const now = new Date(process.env.FUELLOG_TEST_NOW || Date.now()), TODAY = keyOf(now), PLAN = keyOf(new Date(now.getFullYear(), now.getMonth(), now.getDate() - 3));
 const PLAN_LABEL = new Date(now.getFullYear(), now.getMonth(), now.getDate() - 3).toLocaleDateString('en-US', { weekday: 'short', month: 'short', day: 'numeric' });
 
 let failed = 0;
@@ -193,7 +193,7 @@ const putKey = pg => pg.evaluate(() => new Promise(res => { const r = indexedDB.
       const { ctx, pg } = await open({ key: true });
       await ctx.unroute('https://api.anthropic.com/**');
       await ctx.route('https://api.anthropic.com/**', () => {}); // never answers
-      await pg.clock.install();
+      await pg.clock.install({ time: new Date(now.getFullYear(), now.getMonth(), now.getDate(), 12) });
       await pg.click('#describe'); await pg.waitForSelector('#ds-text'); await pg.fill('#ds-text', 'two eggs and toast');
       await pg.click('#lm-lunch').catch(() => {});
       await pg.click('#ds-read'); await pg.waitForSelector('#rd-stop');

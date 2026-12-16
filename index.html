@@ -678,8 +678,15 @@ const DTYPES = [
 ];
 const HYD = Object.fromEntries(DTYPES.map(d => [d[0], d[2]]));
 const hydOf = dt => typeof dt === 'string' && Object.prototype.hasOwnProperty.call(HYD, dt) ? HYD[dt] : null; // 'constructor' isn't a drink type
+// Sources for DRINKS (label = brand nutrition label; FDC = USDA FoodData Central):
+// Coffee: FDC brewed coffee, 355 g (95 mg caffeine per 8 oz). Tea: FDC black tea brewed, caffeine mid-range of 40 to 70 mg per 12 oz.
+// Latte: FDC whole milk (about 9 oz) plus espresso, rounded up; varies by shop. Protein shake: Premier Protein 11 fl oz label.
+// Cola: Coca-Cola 12 oz label. Diet cola: Diet Coke 12 oz label. Energy: Monster Energy 16 oz label; sugar-free: Monster Zero Sugar 16 oz.
+// Orange juice: FDC OJ from concentrate, 8 oz. Sports: Gatorade 20 oz label (140 cal, 36 g carbs, 34 g sugar, 270 mg sodium).
+// Milk: FDC 2% milk, 8 oz. Beer: FDC regular beer 12 oz (5%). Light beer: FDC light beer 12 oz. Wine: FDC red table wine 5 oz (12%).
+// Cocktail: a rough average of USDA mixed drinks, not a recipe. Hard seltzer: White Claw 12 oz label (5%).
 const DRINKS = [
-  { name: 'Coffee, black', portion: '12 oz', dtype: 'coffee', ml: 355, caffeine: 140, kcal: 5 },
+  { name: 'Coffee, black', portion: '12 oz', dtype: 'coffee', ml: 355, caffeine: 140, kcal: 4 },
   { name: 'Latte', portion: '12 oz, whole milk', dtype: 'coffee', ml: 355, caffeine: 75, kcal: 190, protein: 10, carbs: 15, fat: 10, sugar: 15, sodium: 140 },
   { name: 'Tea', portion: '12 oz', dtype: 'tea', ml: 355, caffeine: 60, kcal: 2 },
   { name: 'Protein shake', portion: '11 oz', dtype: 'shake', ml: 325, kcal: 160, protein: 30, carbs: 4, fat: 3, sugar: 1, sodium: 230 },
@@ -688,7 +695,7 @@ const DRINKS = [
   { name: 'Energy drink', portion: '16 oz can', dtype: 'energy', ml: 473, caffeine: 160, kcal: 210, carbs: 54, sugar: 54, sodium: 370 },
   { name: 'Sugar-free energy drink', portion: '16 oz can', dtype: 'energy', ml: 473, caffeine: 160, kcal: 10, carbs: 3, sodium: 370 },
   { name: 'Orange juice', portion: '8 oz', dtype: 'juice', ml: 240, kcal: 110, protein: 2, carbs: 26, sugar: 21 },
-  { name: 'Sports drink', portion: '20 oz', dtype: 'sports', ml: 591, kcal: 140, carbs: 34, sugar: 34, sodium: 270 },
+  { name: 'Sports drink', portion: '20 oz', dtype: 'sports', ml: 591, kcal: 140, carbs: 36, sugar: 34, sodium: 270 },
   { name: 'Milk, 2%', portion: '8 oz', dtype: 'milk', ml: 240, kcal: 120, protein: 8, carbs: 12, fat: 5, sugar: 12, sodium: 115 },
   { name: 'Beer', portion: '12 oz, 5%', dtype: 'beer', ml: 355, alcohol: true, std: 1, kcal: 150, protein: 2, carbs: 13, sodium: 14 },
   { name: 'Light beer', portion: '12 oz', dtype: 'beer', ml: 355, alcohol: true, std: .8, kcal: 100, protein: 1, carbs: 6 },

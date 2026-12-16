@@ -83,7 +83,7 @@ async function mockClaude(page, getReply){
       await K.put('kv', 'secret', 'sk-test'); await K.put('kv', 'settings', { quick: false });
       await page.reload(); await page.waitForSelector('#describe');
 
-      console.log('The day rolls over at midnight while the app stays open (#4)');
+      console.log('The day rolls over at midnight while the app stays open');
       ok(/December 15/.test(await K.dayHead()), 'starts on Tuesday, December 15');
       await page.clock.fastForward('02:00');
       await page.waitForTimeout(200);

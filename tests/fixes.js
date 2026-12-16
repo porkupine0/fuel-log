@@ -1,4 +1,4 @@
-// Regression tests for the night-1 follow-up fixes: amounts with units and "k", editor number errors, "servings per container",
+// Regression tests for amount and editor fixes: amounts with units and "k", editor number errors, "servings per container",
 // long names cut at a word, standard-food sodium, "I ate half" with saved numbers, retry backoff, and the bundled fonts.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/fixes.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
