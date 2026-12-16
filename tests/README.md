@@ -1,0 +1,44 @@
+# Tests
+
+Every test starts its own local web server and drives Chromium with Playwright; Claude (api.anthropic.com) is mocked. Needs Playwright with Chromium and python3.
+
+Run them all from the repo root (fails if any file fails):
+
+```
+NODE_PATH=$(npm root -g) node tests/run-all.js
+```
+
+`run-all.js` runs every `tests/*.js` file, with `tests/_cspguard.js` loaded so a Content-Security-Policy violation on any page fails the file, and pins each browser's clock to local midday (set `FUELLOG_TEST_NOW=2026-12-16T00:35` to run at another moment).
+
+## What each file checks
+
+- `tests/amounts.js` checks typed amounts (1/2, 1 1/2, ½, 1,5), the units every kind of box takes or refuses (water "Other" in both settings, servings, nutrients, Settings, the item editor) and the Supper Board add-on calories.
+- `tests/a11y.js`: keyboard, focus and screen-reader checks.
+- `tests/zoom.js`: layout at 200% zoom and iOS Larger Text.
+- `tests/dates.js`: day boundaries, dates and times.
+- `tests/numbers.js`: saved "your numbers" apply only to the same portion, and label amounts keep their decimals.
+- `tests/fixes.js`: typed amounts with units and "k", editor number-field errors, "servings per container", long names cut at a word, standard-food sodium, "I ate half" with saved numbers, retry backoff, and the bundled fonts.
+- `tests/core.js`: day totals and portion math, water from drinks, standard drinks, built-in numbers, Stats, edit/delete/Undo, the describe, photo and label flows and the offline queue (Claude mocked), and the standard-food sodium top-up.
+- `tests/restore.js`: restoring entries without an id or with bad items (and the unreadable count), "Not now" on a pasted Supper Board meal, Undo on "Remove last" water, and the "Get set up" card.
+- `tests/targets.js`: the target helper counts workouts once, saved targets change only on "Use these targets", the Supper Board banner's "Not now", "2% milk" vs "50% of the pizza", "1 / 2" amounts, one first-run card and one cost line.
+- `tests/limits.js`: the limits table (restore caps and settings ranges come from it, the Supper Board maximum fits), 10,000,000 cal refused and 6,000 cal asked twice in Add food and the editor, label servings over 100 refused, the largest thing each screen accepts surviving backup → restore and a reload deep-equal, no future time on Today from the editor, and no helper suggestion under 800 cal.
+- `tests/restore-props.js`: seeded junk of every type in every field of a backup, mixed with entries made the way the app makes them: every restored entry opens, edits and deletes in the app, restoring twice adds nothing, valid entries come back exactly; odd ids already on the phone are repaired on open; the one-tap meal limit is reported.
+- `tests/hardening.js`: a malformed one-tap meal or remembered food (restored or already on the phone), re-restoring an entry that was moved to another day, and negative or huge restored numbers.
+- `tests/xss.js`: a script payload in every text field of a restored entry, item, one-tap meal and remembered food (and in Claude's replies) never runs, in any view or sheet.
+- `tests/updates.js`: the "New version" bar for a deploy that changes only index.html (an unchanged page shows nothing, a changed one shows the bar, at most one look every 10 minutes, nothing offline, no CSP violation) and `sw.js` sending that look to the network.
+- `tests/retry.js`: a network error or a busy Claude (529) while online retries the saved read on its own, after a wait and not in a burst; `sw.js` falling back to the saved page on a 404/500; and the "New version" bar.
+- `tests/safety.js`: nothing is removed before what replaces it is saved: "Describe it instead" (by hand and with Claude) and its Undo, Undo on removing a waiting photo, Supper Board "Enter the numbers" (✕ and Esc keep the meal, the next one opens), a failed save while moving an entry to another day, Undo after an edit, restore while read-only, and a photo read with a key that didn't work.
+- `tests/tabs.js`: two copies open in one browser: entries added in both are kept and shown in both, a delete holds against a copy that hadn't seen it, an open sheet isn't redrawn (it catches up when closed), settings, one-tap meals, remembered foods and Supper Board ids from both are kept, Undo after the other copy saved, a 366-day restore followed at once by a reload keeps every day, and a waiting description is sent to Claude once.
+- `tests/csp.js`: the Content-Security-Policy is first in the page and allows exactly the hosts the code uses; Claude reads, photos, the Firebase inbox, downloads, fonts and the service worker run with no violation; a blocked request shows its message once and is caught. `tests/_cspguard.js` (loaded by `run-all.js` and `smoke.js`) fails any test file whose pages hit a violation.
+- `tests/startup.js`: a failed or repeatedly failing storage read at startup (nothing lost, read-only when it keeps failing), bad stored or restored settings, and the fallback screen with its backup button.
+- `tests/toasts.js`: every literal toast message in the code, plus the error and restore messages built at run time, shown through the real toast at 320 px, 390 px with 200% text and 320 px with 200% text, with and without a sheet open: fully visible, on screen, clear of the sheet title and ✕; how long it stays; and that it waits while hovered or focused.
+- `tests/restore-ids-caps.js`: numeric restored ids, the per-item caps, water in oz (tiny amounts, gal/qt/pt), the helper's protein weight, the editor's "Logs" line and the Supper Board add-on portion text.
+- `tests/supper-board-days.js`: Supper Board "Today" vs plan day chips, the portion wording, date/time boxes inside their sheet or card at 320, 390 and 430 px and 200% text, "not sent" numbers, the hand-typed drink, the CSV formula guard and the slow-read queue move.
+- `tests/claude.js`: "Fix it" leaves untouched items deep-equal (all fields, exact flags, unrounded numbers) when adding, changing or dropping one; label reads store 0 caffeine unless printed or known, and mark estimated fields (live and queued reads).
+- `tests/drinks-late.js`: a typed alcoholic drink (% ABV, standard drinks, nothing toward water), "33 cl", the late-night Yesterday · Snack · 11:59 PM default on every sheet and quick snap, and the One tap edge hint at 320 px.
+- `tests/days.js`: after midnight a late dinner goes on yesterday (photo, describe and numbers sheets), "Check it over" on an earlier day moves the time with the meal, One tap and Recent on an earlier day, a pasted meal kept with "Not now" after a reload, and the Workout card off for a new install only.
+- `tests/amounts-confirm.js`: the editor's Other amount (¾, 2 1/2, 3, the 1,000× cap), Supper Board meals over 5,000 cal ask once (Add and Claude's estimate), Supper Board numbers over the cap called wrong, typed calories vs protein, carbs, fat and alcohol (a 16 oz 7% beer at 250 cal doesn't ask), "Use N cal", one confirm listing every reason, typed drink kinds ("Water, 1.5 L" counts 1,500 ml), water reminders outside 1–6 hours and a caffeine limit of 0 refused.
+- `tests/hunt.js`: earlier-day entries at their meal's usual time, water shown as typed or tapped, tiny unit-less amounts and water goals in the ml setting, CSV decimals, Undo after closing a read or photo, Stop, Supper Board Discard, removing a one-tap meal or your numbers, the waiting-reads banner, a deleted Supper Board meal pasted again, the caffeine cutoff warning on typed and checked-over drinks, the day named when a late-night meal goes on yesterday, Undo for remembered numbers and helper targets, a half-hour caffeine cutoff, and a cutoff over 16 hours refused; a typed alcoholic drink with no calories or over 20 standard drinks asking first, the editor's volume changing standard drinks, snack ideas held to the item limits, and Undo on an offline "Describe it instead".
+- `tests/smoke.js`: a Playwright check of the Supper Board paste flow and the inbox at 390 px (`node tests/smoke.js`; needs Playwright with Chromium and python3).
+- `tests/fbmock.js`: a small fake of the Firebase modules that `smoke.js` serves in place of the real ones.
+- `tests/display.js`: Stats y-axis labels sit fully inside the chart at 320 and 390 px; the Today row shows grams to one decimal like the entry sheet; the editor sub-line for an item with no portion reads "½ of the item"; Fuel Facts is true with only water logged; and a drink label's omitted fiber, fat and protein are not marked estimated.

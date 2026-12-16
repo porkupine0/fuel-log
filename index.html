@@ -1570,7 +1570,8 @@ async function readLabel({ blob, caption, signal }){
       `drink, set kind to "drink" and its ml).${caption ? `\nThe person's caption: "${caption.slice(0, 300)}"` :
       ''} Use the printed numbers exactly. Caffeine: "caffeine_source" is "printed" if the label prints it, "known" if it isn't printed but ` +
       `the product is a known caffeinated one (coffee, tea, energy drink, cola, chocolate), otherwise "none" with 0 caffeine. If another number ` +
-      `isn't printed, estimate it, list its field in "estimated" and say so in the note.`
+      `isn't printed, estimate it, list its field in "estimated" and say so in the note. On a drink label, a nutrient it leaves off (fiber, fat, protein) is 0, ` +
+      `not estimated: don't list it in "estimated".`
   }];
   const r = await ask({ content, schema: LABEL_SCHEMA, effort: 'medium', signal });
   if (!r || typeof r !== 'object') throw { kind: 'bad' };
@@ -1581,6 +1582,7 @@ async function readLabel({ blob, caption, signal }){
   const src = ['printed', 'known'].includes(r.caffeine_source) ? r.caffeine_source : 'none';
   if (src === 'none') item.caffeine = 0;
   const est = EST_FIELDS.filter(k => k !== 'caffeine' && Array.isArray(r.estimated) && r.estimated.includes(k) && (k !== 'ml' || item.kind !== 'food'));
+  if (item.kind === 'drink') for (const k of ['fiber', 'fat', 'protein']) if (!item[k]) { const i = est.indexOf(k); if (i >= 0) est.splice(i, 1); }
   if (src === 'known' && item.caffeine > 0) est.push('caffeine');
   if (est.length) item.est = est;
   return { name: item.name, serving: item.portion, perContainer: num(r.servings_per_container), item, note: String(r.note || '').slice(0, 200) };
@@ -2121,7 +2123,7 @@ function factsLabel(t, g){
   const row = (name, v, unit, goal, cls, limit, sub) => `<div class="frow"><span><b>${name}</b> <span class="num">${fmt(v)}${unit}</span></span>` +
     `<span class="pct num">${pct(v, goal)}%</span>${bar(v, goal, cls, limit)}${sub ? `<span class="sub">${sub}</span>` : ''}</div>`;
   const left = g.kcal - t.kcal;
-  const serv = t.n ? `${plural(t.n, 'entry', 'entries')} logged` : 'Nothing logged yet';
+  const serv = t.n ? `${plural(t.n, 'entry', 'entries')} logged${t.water > 0 ? ' plus water' : ''}` : t.water > 0 ? 'No food logged yet' : 'Nothing logged yet';
   const drinks = t.drinks ? `${fmt1(t.drinks)}${t.alc ? `, ${fmt1(t.alc)} with alcohol (${fmt1(t.std)} standard)` : ''}` : 'None';
   const waterSub = st.countDrinks && t.fromDrinks > 0 ? `${waterText(t.plain)} water + ${waterText(t.fromDrinks)} from other drinks` : '';
   return `<section class="facts" aria-label="Totals for ${esc(dateLabel(S.date))}">
@@ -2175,7 +2177,7 @@ function entryRow(e){
     <span class="etime num">${timeLabel(e.t)}</span>
     <span class="etitle">${esc(e.title)}${tags.join('')}</span>
     <span class="ekcal num">${fmt(x.kcal)}</span>
-    <span class="emac num">P ${fmt(x.protein)} · C ${fmt(x.carbs)} · F ${fmt(x.fat)}${extra.length ? ` · ${extra.join(' · ')}` : ''}${e.caption ? ` · “${esc(e.caption)}”` : ''}</span>
+    <span class="emac num">P ${fmt1(x.protein)} · C ${fmt1(x.carbs)} · F ${fmt1(x.fat)}${extra.length ? ` · ${extra.join(' · ')}` : ''}${e.caption ? ` · “${esc(e.caption)}”` : ''}</span>
   </button>`;
 }
 function logView(date){
@@ -2245,11 +2247,12 @@ function niceTop(v, min){
   return [1, 2, 3, 4, 6, 8, 10].map(m => m * p).find(t => t >= want - 1e-9);
 }
 function chartSvg(points, goal, opts){
-  const W = Math.max(120, Math.min(340, document.documentElement.clientWidth - 64)), H = 172, L = 38, R = 8, T = 10, B = 24, ih = H - T - B, iw = W - L - R, n = points.length, bw = iw / n;
+  const W = Math.max(120, Math.min(340, document.documentElement.clientWidth - 64)), H = 172, R = 8, T = 10, B = 24, ih = H - T - B, n = points.length;
   const maxV = Math.max(goal || 0, ...points.map(p => p.v));
   const top = niceTop(maxV * 1.1, opts.step);
   const y = v => T + ih - (v / top) * ih;
   const lbl = opts.fmt || (v => fmt(v));
+  const L = Math.max(38, 14 + 7.5 * Math.max(...[0, top / 2, top].map(v => String(lbl(v)).length))), iw = W - L - R, bw = iw / n;
   let s = `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(opts.label)}">`;
   for (const v of [0, top / 2, top]) s += `<line class="grid" x1="${L}" x2="${W - R}" y1="${y(v).toFixed(1)}" y2="${y(v).toFixed(1)}"/>` +
     `<text x="${L - 6}" y="${(y(v) + 4).toFixed(1)}" text-anchor="end">${lbl(v)}</text>`;
@@ -2760,9 +2763,10 @@ function readingSheet(R){
 // the editor: a new entry to check over, or an existing one to change
 // The item's one-line detail. The volume is added only when the portion text doesn't already give one ("12 oz" in "12 oz, whole milk").
 function itemSub(it, x){
-  const portion = it.portion || 'portion not given', vol = it.ml ? waterText(x.ml) : '';
+  const portion = it.portion || '', vol = it.ml ? waterText(x.ml) : '';
   const said = !!vol && /\d\s*(fl\.?\s*oz|oz|ml|cl|l|cups?|pints?|pt|quarts?|qt|gal)\b/i.test(portion);
-  return `${portion}${!same(it.mult, 1) ? ` × ${multLabel(it.mult)}` : ''} · P ${fmt1(x.protein)} · C ${fmt1(x.carbs)} · F ${fmt1(x.fat)}` +
+  const lead = portion ? `${portion}${!same(it.mult, 1) ? ` × ${multLabel(it.mult)}` : ''}` : same(it.mult, 1) ? 'portion not given' : `${multLabel(it.mult)} of the item`;
+  return `${lead} · P ${fmt1(x.protein)} · C ${fmt1(x.carbs)} · F ${fmt1(x.fat)}` +
     `${vol && !said ? ` · ${vol}` : ''}${x.caffeine ? ` · ${fmt(x.caffeine)} mg caffeine` : ''}${x.std ? ` · ${fmt1(x.std)} std` : ''}`;
 }
 // a drink's volume changed in the editor: its standard drinks follow (same strength), and a portion that only said the old volume says the new one
