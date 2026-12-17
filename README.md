@@ -57,12 +57,18 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
     - In "Check it over" for a new entry on an earlier day, picking a meal moves the Time to that meal's usual time, unless you typed a time yourself.
     - The "Added" message names the day ("Added Chili to yesterday"), so it's clear where it went.
   - After midnight:
+    - "Last night" follows your bedtime (Settings → Caffeine). With a bedtime between 4 PM and 4 AM (10:30 PM, 12:30 AM), midnight to 4 AM still counts as last night, as below.
+      With a daytime bedtime (you sleep from 8 AM, say) the night ends at midnight: what you log from midnight to 4 AM goes on today, as at any other hour, and none of the rules below apply.
     - Between midnight and 4 AM on Today, the photo, describe, numbers and label sheets show Today and Yesterday chips, starting on Yesterday's snack at 11:59 PM, so something eaten after midnight goes on last night instead of the new day.
     - Tap Dinner for a late dinner (at its usual time) or Today for a snack now, and the meal and time follow the day you pick.
     - A quick snap (no questions asked) in that window goes on yesterday as a snack at 11:59 PM too, and the message says so, with **Today** and **Undo**.
     - A Supper Board meal sent for today offers Today and Yesterday the same way, starting on Yesterday (below).
     - So does everything you add in one tap in that window: the water buttons and Other water, drinks, One tap (your standard foods too), Recent, Copy to today, Add it again and the "Should I eat this?" picks. The message says "Added Coffee, black to yesterday at 11:59 PM" with **Today** (moves it to today, at the time you logged it) and **Undo**. If a big amount asks for a second tap first, the second tap logs it the same way.
     - "Repeat yesterday's …" isn't offered before 4 AM, since yesterday's meal is still tonight's.
+- **Targets by date.** Each day is judged by the targets you had that day. Changing your calories, macros, water, fiber, sugar, sodium, caffeine limit
+  or workout plan applies from today: earlier days keep their own targets on Today, in Stats ("days within 10% of target", "days you hit protein", water
+  and caffeine days), in the daily-totals CSV's "Calorie target" column and in the week view. Two changes on the same day count as one. Days before
+  your first change after updating keep the targets you had until then. The app keeps up to 400 dated changes; past that the oldest go.
 - **Number limits.** One table of limits covers every box that takes a number.
   - The limits are on what an item logs: its numbers times its size (2×, 15 servings, 1,000×), so a 220 cal cottage cheese at 1,000× counts as 220,000 cal.
   - A plausible but unusual amount asks for a second tap before it's logged or saved ("That's a lot — 6,000 cal? Tap Add again to log it."):
@@ -99,14 +105,14 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - In the oz setting, a plain number under 2 (like 1/2) is questioned the same way ("1/2 oz? Type '16 oz' or '0.5 L'"), while "1 oz" typed on purpose is accepted.
   - The 16.9 oz button shows as 16.9 oz in your log.
   - Coffee, tea, soda, juice, milk and energy drinks count toward your water by how much water is in them; alcohol doesn't. Alcohol is counted in US standard drinks.
-  - Caffeine has a daily total and a bedtime cutoff (whole or half hours before bed, like 8 or 8.5); caffeine late at night counts as after the cutoff. Caffeine logged between midnight and 4 AM goes on yesterday (above), and an entry timed between midnight and 4 AM never marks its own day as "after your cutoff".
+  - Caffeine has a daily total and a bedtime cutoff (whole or half hours before bed, like 8 or 8.5); caffeine late at night counts as after the cutoff. Caffeine logged between midnight and 4 AM goes on yesterday (above), and an entry timed between midnight and 4 AM never marks its own day as "after your cutoff". With a daytime bedtime, a 3 AM coffee is judged by the cutoff like any other hour (with an 8 AM bedtime and an 8-hour cutoff, it counts as after the cutoff).
   - Anything with caffeine added after the cutoff says so when it's added, whether it's a one-tap drink, typed numbers or a checked-over read.
 - **Should I eat this?** Ask whether something fits what's left today, how much of it to eat, which dishes on a menu are best (snap the menu), or for a snack idea that suits the time of day and your macros so far.
 - **Paste from Supper Board.**
   - In Supper Board, send a meal with the servings you ate; on Today, tap "Paste from Supper Board" (or paste the text into the box if the phone won't let Fuel Log read the clipboard).
   - You check the name, meal, day and servings, and the totals are the recipe's per-serving numbers times what you ate.
   - A meal from an earlier plan day (a leftover you're eating today) shows two day chips, Today and the plan day, with the plan day chosen; the Add button, and the numbers-by-hand and Claude-estimate paths, use the day you pick.
-  - Between midnight and 4 AM a meal sent for today (Supper Board's default) is usually last night's, so it shows Today and Yesterday, with Yesterday
+  - Between midnight and 4 AM (with a night bedtime) a meal sent for today (Supper Board's default) is usually last night's, so it shows Today and Yesterday, with Yesterday
     chosen (a dinner then goes on at your usual dinner time); from 4 AM it goes on today.
   - The entry's portion reads like "½ serving (recipe makes 8)" (with "+ protein add-on" on the end when you turned the add-on on, for meals added from now on).
   - A protein, carbs or fat number Supper Board didn't send shows as "not sent" (it logs as 0; you can edit it).
@@ -182,6 +188,10 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - "Include my API key" is off by default; if you turn it on, the key goes onto the clipboard or into the file in plain text, so only paste or keep it somewhere private (Settings says so next to the box).
   - Restoring:
     - Restoring adds what's missing and never replaces what's already on the phone.
+    - A backup made by a newer Fuel Log (from a file or pasted) first says "This backup is from a newer Fuel Log — reload to update first." Reloading gets the new version,
+      which can read everything in it; **Restore anyway** goes ahead with this version, which may leave out anything it doesn't know.
+    - Your targets come back with your dated target history. On a phone that already has saved targets, those stay as they are, and the backup's history only
+      fills in the days before this phone's first target change (all earlier days if it has none).
     - It shows "Restoring…" until everything is stored and only then says how much it added; if the phone couldn't store all of it, it says so, and you can restore the same backup again.
     - An odd entry from an old backup (an unknown meal, no time, no day) is tidied up so it shows on a day you can open.
     - An entry with no id, or an id that is neither text nor a number (true, an object), is kept and given a stable one from its day, time and title (with no time either, from its place in the day, its title and its items, at noon of that day), so it can be opened, edited and deleted and restoring the same backup twice doesn't add it twice.

@@ -1008,6 +1008,7 @@ function kvMerge(k, base, mine, stored){
 }
 // resolves to whether it was stored
 function saveKV(k, v){
+  if (k === 'settings') noteTargets(v);
   const base = kvBase.get(k), mine = v === undefined ? undefined : clone(v);
   kvBase.set(k, mine);
   const p = wrote(idbTx('kv', (s, on) => { const r = { other: false };
@@ -1133,7 +1134,12 @@ async function loadAll(){
   for (const [k, v] of Object.entries(kv)) kvBase.set(k, v === undefined ? undefined : clone(v));
   if (kv.settings) S.settings = mergeSettings(kv.settings);
   // a new install (no saved settings, nothing logged) starts with the Workout day card off; saved settings are never changed here
-  else if (!S.days.size){ S.settings.train.on = false; saveKV('settings', S.settings); }
+  else {
+    const fresh = !S.days.size;
+    if (fresh) S.settings.train.on = false;
+    S.settings = mergeSettings(S.settings); // the target history starts with these, so a first change applies from its own day
+    if (fresh) saveKV('settings', S.settings);
+  }
   // a bad one-tap meal or remembered food (from an old restore) is repaired here and saved back, so Today and Settings keep working
   S.saved = normSavedList(kv.saved);
   if (Array.isArray(kv.saved) && JSON.stringify(S.saved) !== JSON.stringify(kv.saved)) saveKV('saved', S.saved);
@@ -1222,7 +1228,50 @@ function mergeSettings(s){
   o.remind.waterEvery = num(every, LIMITS.target.waterEvery.keep, rd.waterEvery);
   // the workout checkbox used to be off unless you set up training days; now it shows, with no days checked for you
   if (!(typeof src.trainV === 'number' && src.trainV >= 2)){ if (!tr.on){ o.train.on = true; o.train.days = []; } o.trainV = 2; }
+  // dated targets: a bad number takes today's, a bad date drops the entry, the newest TLOG_MAX dates are kept, the last one is today's targets
+  const cur = tSnap(o), one = x => {
+    const t = Object.fromEntries(TGT_NUM.map(k => [k, num(x[k], SET_NUM[k], cur[k])])), xt = isObj(x.train) ? x.train : {}, ct = cur.train;
+    const days = Array.isArray(xt.days) ? [...new Set(xt.days.filter(d => Number.isInteger(d) && d >= 0 && d <= 6))].sort((a, b) => a - b) : ct.days;
+    t.train = { on: pick(xt.on, bool, ct.on), days, kcal: num(xt.kcal, LIMITS.target.trainKcal.keep, ct.kcal), carbs: num(xt.carbs, LIMITS.target.trainCarbs.keep, ct.carbs) };
+    return t;
+  };
+  const byDate = new Map();
+  if (Array.isArray(src.targetLog)) for (const x of src.targetLog) if (isObj(x) && isKey(x.from)) byDate.set(x.from, one(x));
+  const log = [...byDate].sort((a, b) => a[0] < b[0] ? -1 : 1).slice(-TLOG_MAX).map(([from, t]) => ({ from, ...t }));
+  if (!log.length) log.push({ from: TLOG_START });
+  log[0].from = TLOG_START; Object.assign(log[log.length - 1], cur);
+  o.targetLog = log;
   return o;
+}
+// Dated targets. settings.targetLog lists the targets a day is judged by, each from its date until the next one; the first is for every
+// earlier day and the last is always the targets on the screen. A change is noted when settings are saved and applies from today.
+const TLOG_MAX = 400, TLOG_START = '2000-01-01', TGT_NUM = ['kcal', 'protein', 'carbs', 'fat', 'waterMl', 'fiber', 'sugar', 'sodium', 'caffeineMax'];
+const tSnap = s => ({ ...Object.fromEntries(TGT_NUM.map(k => [k, s[k]])), train: { on: s.train.on, days: [...s.train.days], kcal: s.train.kcal, carbs: s.train.carbs } });
+function noteTargets(s){
+  if (!isObj(s) || !isObj(s.train)) return;
+  const L = Array.isArray(s.targetLog) && s.targetLog.length ? s.targetLog : (s.targetLog = [{ from: TLOG_START, ...tSnap(s) }]);
+  const now = tSnap(s), last = L[L.length - 1], today = todayKey();
+  if (J(tSnap(last)) === J(now)) return;
+  if (L.length > 1 && last.from >= today){ if (J(tSnap(L[L.length - 2])) === J(now)) L.pop(); else Object.assign(last, now); } // changed again today
+  else { L.push({ from: today, ...now }); if (L.length > TLOG_MAX){ L.splice(0, L.length - TLOG_MAX); L[0].from = TLOG_START; } }
+}
+// the saved targets in force on a day: today and later the screen's, an earlier day the history's
+function targetsOn(date){
+  const s = S.settings, L = s.targetLog;
+  if (date >= todayKey() || !Array.isArray(L) || L.length < 2) return s;
+  let i = L.length - 1;
+  while (i > 0 && L[i].from > date) i--;
+  return i === L.length - 1 ? s : L[i];
+}
+// a backup's history only fills in the time before this phone's own first change (all of it, up to today, if there was none)
+function mergeTargetLog(theirs){
+  const mine = S.settings.targetLog;
+  if (!Array.isArray(theirs) || !Array.isArray(mine) || !mine.length) return false;
+  const cutoff = mine.length > 1 ? mine[1].from : shiftKey(todayKey(), 1);
+  const log = [...theirs.filter(x => x.from < cutoff), ...mine.slice(1)], next = mergeSettings({ ...S.settings, targetLog: log }).targetLog;
+  if (J(next) === J(mine)) return false;
+  S.settings.targetLog = next;
+  return true;
 }
 const dayOf = date => { let d = S.days.get(date); if (!d){ d = { date, entries: [] }; S.days.set(date, d); } return d; };
 const entriesOf = date => (S.days.get(date) || { entries: [] }).entries;
@@ -1254,11 +1303,17 @@ const timeOfHHMM = s => {
 };
 function cutoffMinutes(){ const [h, m] = S.settings.bedtime.split(':').map(Number); return ((h * 60 + m - S.settings.cutoffHours * 60) % 1440 + 1440) % 1440; }
 const cutoffText = () => { const c = cutoffMinutes(); return timeOfHHMM(`${pad(Math.floor(c / 60))}:${pad(c % 60)}`); };
-// from the cutoff until bedtime, and on to 4 AM when bedtime is at night (so 12:30 AM counts too)
+// The one rule for "last night": with a night bedtime (4 PM to 4 AM) the hours from midnight to 4 AM still belong to the night before,
+// so adds then go on yesterday and a coffee then never flags the new day. A day sleeper's night (bedtime after 4 AM, before 4 PM) ends at
+// midnight: 0-4 AM is part of the day, logs go on today and caffeine then is judged by the cutoff like any other hour.
+const bedMinutes = () => { const [h, m] = S.settings.bedtime.split(':').map(Number); return (h * 60 + m) || 0; };
+const nightEnd = () => { const b = bedMinutes(); return b >= 960 || b <= 240 ? 240 : 0; };
+const lastNight = (t = Date.now()) => { const d = new Date(t); return d.getHours() * 60 + d.getMinutes() < nightEnd(); };
+// from the cutoff until bedtime, and on to the end of last night (so 12:30 AM counts too with a 10:30 PM bedtime)
 function afterCutoff(t){
-  const d = new Date(t), m = d.getHours() * 60 + d.getMinutes(), c = cutoffMinutes(), [bh, bm] = S.settings.bedtime.split(':').map(Number), bed = (bh * 60 + bm) || 0;
-  const since = (m - c + 1440) % 1440, toBed = (bed - c + 1440) % 1440, to4 = bed >= 960 || bed <= 240 ? (240 - c + 1440) % 1440 : 0;
-  return since < Math.max(toBed, to4);
+  const d = new Date(t), m = d.getHours() * 60 + d.getMinutes(), c = cutoffMinutes(), bed = bedMinutes(), end = nightEnd();
+  const since = (m - c + 1440) % 1440, toBed = (bed - c + 1440) % 1440, toEnd = end ? (end - c + 1440) % 1440 : 0;
+  return since < Math.max(toBed, toEnd);
 }
 
 // ===================================================================
@@ -1365,28 +1420,30 @@ function dayTotals(date){
     const x = sumItems(e.items);
     for (const k of Object.keys(x)) t[k] += x[k];
     if (e.type !== 'water') t.n++;
-    // midnight to 4 AM is the night before, so an entry then never flags its own (new) day as caffeine after the cutoff
-    if (x.caffeine > 0){ t.lastCaf = Math.max(t.lastCaf, e.t); if (afterCutoff(e.t) && new Date(e.t).getHours() >= 4) t.lateCaf = true; }
+    // last night's hours (see lastNight) belong to the night before, so an entry then never flags its own (new) day as caffeine after the cutoff
+    if (x.caffeine > 0){ t.lastCaf = Math.max(t.lastCaf, e.t); if (afterCutoff(e.t) && !lastNight(e.t)) t.lateCaf = true; }
   }
   t.logged = t.n > 0 || t.water > 0;
   return t;
 }
-const plannedTraining = date => !!(S.settings.train.on && S.settings.train.days.includes(parseKey(date).getDay()));
+const plannedTraining = date => { const tr = targetsOn(date).train; return !!(tr.on && tr.days.includes(parseKey(date).getDay())); };
 function isTraining(date){
   const d = S.days.get(date);
   if (d && typeof d.train === 'boolean') return d.train;
   return plannedTraining(date);
 }
 function workoutRow(date){
-  const st = S.settings, on = isTraining(date), planned = plannedTraining(date), isToday = date === todayKey();
-  const extra = `+${fmt(st.train.kcal)} cal${+st.train.carbs ? ` · +${fmt1(st.train.carbs)} g carbs` : ''}`;
+  const tr = targetsOn(date).train, on = isTraining(date), planned = plannedTraining(date), isToday = date === todayKey();
+  const extra = `+${fmt(tr.kcal)} cal${+tr.carbs ? ` · +${fmt1(tr.carbs)} g carbs` : ''}`;
   const sub = planned ? (on ? 'On your plan. Uncheck it if you skip your workout.' : 'Skipped, so the extra is off.')
     : on ? 'Extra added for your workout.' : isToday ? 'Check it if you work out today.' : 'Check it if you worked out.';
   return `<label class="workout${on ? ' on' : ''}" for="trainBox"><input type="checkbox" id="trainBox" data-train="1"${on ? ' checked' :
     ''}><span class="wo"><span><b>Workout day</b> <span class="amt2 num">${extra}</span></span><span class="wo-s">${sub}</span></span></label>`;
 }
+// what a day is judged by: the targets in force that day, with its workout extra
 function targetsFor(date){
-  const s = S.settings, t = { kcal: s.kcal, protein: s.protein, carbs: s.carbs, fat: s.fat };
+  const s = targetsOn(date), t = { kcal: s.kcal, protein: s.protein, carbs: s.carbs, fat: s.fat, water: s.waterMl, fiber: s.fiber, sugar: s.sugar,
+    sodium: s.sodium, caffeine: s.caffeineMax, train: s.train };
   if (s.train.on && isTraining(date)){ t.kcal += +s.train.kcal || 0; t.carbs += +s.train.carbs || 0; }
   return t;
 }
@@ -1397,7 +1454,7 @@ function remaining(date){
     protein: g.protein - t.protein,
     carbs: g.carbs - t.carbs,
     fat: g.fat - t.fat,
-    water: S.settings.waterMl - t.water
+    water: g.water - t.water
   };
 }
 function weekRange(date){
@@ -1756,7 +1813,7 @@ function entryTime(date, meal){
   const now = new Date();
   if (date === todayKey()) return now.getTime();
   const usual = String(meal && meal !== 'snack' && ((S.settings.remind || {}).meals || {})[meal] || ''), hm = usual.match(/^(\d{1,2}):(\d{2})$/);
-  const late = !hm && date === shiftKey(todayKey(), -1) && now.getHours() < 4; // just after midnight, last night's snack is late last night
+  const late = !hm && date === shiftKey(todayKey(), -1) && lastNight(now); // just after midnight, last night's snack is late last night
   const d = parseKey(date); d.setHours(hm ? +hm[1] : late ? 23 : now.getHours(), hm ? +hm[2] : late ? 59 : now.getMinutes(), 0, 0); return d.getTime();
 }
 // the time a new entry moves to when you pick its meal: the meal's usual time on an earlier day (or earlier today), else entryTime's
@@ -1764,9 +1821,9 @@ function mealClock(date, meal){
   const usual = meal === 'snack' ? '' : ((S.settings.remind || {}).meals || {})[meal], now = hhmm(entryTime(date));
   return usual && (date !== todayKey() || usual <= now) ? usual : now;
 }
-// from midnight to 4 AM on Today, what you log is often last night's: the photo, describe, numbers and label sheets offer Today or Yesterday,
-// starting on Yesterday's snack at 11:59 PM (Dinner is one tap away)
-const lateNight = () => S.date === todayKey() && new Date().getHours() < 4;
+// last night (see lastNight) on Today, what you log is often last night's: the photo, describe, numbers and label sheets offer Today or
+// Yesterday, starting on Yesterday's snack at 11:59 PM (Dinner is one tap away)
+const lateNight = () => S.date === todayKey() && lastNight();
 function lateStart(R){
   if (!lateNight()) return R;
   return Object.assign(R, { late: true, date: shiftKey(todayKey(), -1), meal: 'snack' });
@@ -1913,9 +1970,9 @@ function addEntry(date, e, quiet){
   render();
   return e;
 }
-// before 4 AM on Today, what you log in one tap (water, drinks, One tap, Recent, copies, the coach's picks) is usually last night's: like a
+// last night (see lastNight) on Today, what you log in one tap (water, drinks, One tap, Recent, copies, the coach's picks) is usually last night's: like a
 // quick snap it goes on yesterday as a snack at 11:59 PM, and the toast says so, with Today and Undo
-const lateTap = date => date === todayKey() && new Date().getHours() < 4;
+const lateTap = date => date === todayKey() && lastNight();
 function addTap(date, e){
   if (S.readOnly || !lateTap(date)) return addEntry(date, e);
   const day = shiftKey(date, -1);
@@ -2119,7 +2176,7 @@ function todayView(){
       <div class="d">${esc(dateLabel(date))}<small>${esc(longDate(date))}</small></div>
       <button type="button" class="navbtn" data-act="nextDay" id="nextDay" aria-label="Next day"${isToday ? ' disabled' : ''}>›</button>
     </section>
-    ${st.train.on ? workoutRow(date) : ''}
+    ${g.train.on ? workoutRow(date) : ''}
     ${leftStrip(t, g)}
     ${st.weekly ? weekLine(date) : ''}
     ${actionsView()}
@@ -2160,7 +2217,7 @@ function leftStrip(t, g){
   const vals = [[g.kcal - t.kcal, '', 'Cal'], [g.protein - t.protein, 'g', 'Protein'], [g.carbs - t.carbs, 'g', 'Carbs'], [g.fat - t.fat, 'g', 'Fat']];
   const cell = ([v, unit, label]) => `<div class="${v < 0 ? 'over' : ''}"><b class="num">${v < 0 ? '+' :
     ''}${fmt(Math.abs(v))}${unit}</b><span>${label}<span class="vh"> ${v < 0 ? 'over' : 'left'}</span></span></div>`;
-  const w = S.settings.waterMl - t.water, wv = S.settings.unit === 'ml' ? `${fmt1(w / 1000)}L` : `${fmt(w / OZ)}oz`;
+  const w = g.water - t.water, wv = S.settings.unit === 'ml' ? `${fmt1(w / 1000)}L` : `${fmt(w / OZ)}oz`;
   const over = vals.some(x => x[0] < 0);
   return `<p class="lefthd" aria-hidden="true">Left ${S.date === todayKey() ? 'today' : 'that day'}${over ? ' · + is over' : ''}</p>
     <section class="left" aria-label="What's left">${vals.map(cell).join('')}
@@ -2255,14 +2312,14 @@ function factsLabel(t, g){
     <p class="dv">% of target</p>
     ${row('Protein', t.protein, ' g', g.protein, 'p')}
     ${row('Carbs', t.carbs, ' g', g.carbs, 'c')}
-    ${st.extras ? row('Fiber', t.fiber, ' g', st.fiber, 'xt', false).replace('class="frow"', 'class="frow ind"') + row('Sugar', t.sugar, ' g',
-      st.sugar, 'xt', true).replace('class="frow"', 'class="frow ind"') : ''}
+    ${st.extras ? row('Fiber', t.fiber, ' g', g.fiber, 'xt', false).replace('class="frow"', 'class="frow ind"') + row('Sugar', t.sugar, ' g',
+      g.sugar, 'xt', true).replace('class="frow"', 'class="frow ind"') : ''}
     ${row('Fat', t.fat, ' g', g.fat, 'f')}
-    ${st.extras ? row('Sodium', t.sodium, ' mg', st.sodium, 'xt', true) : ''}
+    ${st.extras ? row('Sodium', t.sodium, ' mg', g.sodium, 'xt', true) : ''}
     <div class="rule-xl"></div>
-    <div class="frow"><span><b>Water</b> <span class="num">${waterText(t.water)} of ${waterText(st.waterMl)}</span></span><span class="pct ` +
-      `num">${pct(t.water, st.waterMl)}%</span>${bar(t.water, st.waterMl, 'w')}${waterSub ? `<span class="sub">${waterSub}</span>` : ''}</div>
-    ${st.caffeine ? row('Caffeine', t.caffeine, ' mg', st.caffeineMax, 'xt', true, t.lastCaf ? `Last at ${timeLabel(t.lastCaf)}${t.lateCaf ?
+    <div class="frow"><span><b>Water</b> <span class="num">${waterText(t.water)} of ${waterText(g.water)}</span></span><span class="pct ` +
+      `num">${pct(t.water, g.water)}%</span>${bar(t.water, g.water, 'w')}${waterSub ? `<span class="sub">${waterSub}</span>` : ''}</div>
+    ${st.caffeine ? row('Caffeine', t.caffeine, ' mg', g.caffeine, 'xt', true, t.lastCaf ? `Last at ${timeLabel(t.lastCaf)}${t.lateCaf ?
       `, after your ${cutoffText()} cutoff` : ''}` : `Cutoff for good sleep: ${cutoffText()}`) : ''}
     <div class="frow"><span><b>Drinks</b> <span class="num">${drinks}</span></span></div>
     <div class="rule-s"></div>
@@ -2353,10 +2410,10 @@ function aggregate(days){
   return { list, logged, basis, partial: basis.length < logged.length, sum, avg, n: list.length,
     kcalOK: basis.filter(d => d.n && Math.abs(d.kcal - d.goal.kcal) <= d.goal.kcal * 0.1).length,
     protOK: basis.filter(d => d.n && d.protein >= d.goal.protein).length,
-    waterOK: basis.filter(d => d.water >= S.settings.waterMl).length,
+    waterOK: basis.filter(d => d.water >= d.goal.water).length,
     dry: list.filter(d => d.logged && d.alc === 0).length, alcDays: logged.filter(d => d.alc > 0).length,
     maxStd: Math.max(0, ...logged.map(d => d.std)), lateCaf: logged.filter(d => d.lateCaf).length,
-    cafOver: logged.filter(d => d.caffeine > S.settings.caffeineMax).length };
+    cafOver: logged.filter(d => d.caffeine > d.goal.caffeine).length };
 }
 // A chart top whose half is also a round number: 1, 2, 3, 4, 6, 8 or 10 times a power of ten (so gridlines read 500, 1,000, 1,500).
 function niceTop(v, min){
@@ -2456,15 +2513,16 @@ function statsView(){
       mode === 'month' ? 'standard drinks a week' : 'days with alcohol')}</div>
     <p class="note">A US standard drink has 14 g of alcohol: a 12 oz beer at 5%, a 5 oz glass of wine, or a 1.5 oz shot.</p></section>`);
   if (st.caffeine) sec.push(`<section class="card"><h2>Caffeine</h2><div class="stats">${stat(`${fmt(A.avg('caffeine'))} mg`,
-    'a day')}${stat(String(A.cafOver), `days over ${fmt(st.caffeineMax)} mg`)}${stat(String(A.lateCaf),
+    'a day')}${stat(String(A.cafOver), new Set(A.logged.map(d => d.goal.caffeine)).size > 1 ? 'days over your limit' : `days over ${
+    fmt(A.logged.length ? A.logged[0].goal.caffeine : st.caffeineMax)} mg`)}${stat(String(A.lateCaf),
     `days with caffeine after ${cutoffText()}`)}${stat(`${fmt(Math.max(0, ...A.logged.map(d => d.caffeine)))} mg`,
     'most in a day')}</div></section>`);
   return head + sec.join('');
 }
 function waterStreak(){
   let n = 0, d = todayKey();
-  if (dayTotals(d).water < S.settings.waterMl) d = shiftKey(d, -1);
-  while (dayTotals(d).water >= S.settings.waterMl){ n++; d = shiftKey(d, -1); if (n > 3650) break; }
+  if (dayTotals(d).water < targetsFor(d).water) d = shiftKey(d, -1);
+  while (dayTotals(d).water >= targetsFor(d).water){ n++; d = shiftKey(d, -1); if (n > 3650) break; }
   return n;
 }
 function dayStats(date){
@@ -2491,11 +2549,11 @@ function dayStats(date){
       <div class="legend"><span><i style="background:var(--beet)"></i>Protein ${Math.round(p / tot * 100)}%</span><span>` +
         `<i style="background:var(--grain)"></i>Carbs ${Math.round(c / tot * 100)}%</span><span><i style="background:var(--avocado)">` +
         `</i>Fat ${Math.round(f / tot * 100)}%</span></div></section>
-    <section class="card"><h2>Water</h2><div class="stats">${stat(waterText(t.water), `of ${waterText(st.waterMl)}`)}${stat(waterText(t.plain),
-      'plain water')}${stat(waterText(t.fromDrinks), 'from other drinks')}${stat(`${Math.round(t.water / st.waterMl * 100)}%`,
+    <section class="card"><h2>Water</h2><div class="stats">${stat(waterText(t.water), `of ${waterText(g.water)}`)}${stat(waterText(t.plain),
+      'plain water')}${stat(waterText(t.fromDrinks), 'from other drinks')}${stat(`${Math.round(t.water / g.water * 100)}%`,
       'of your goal')}</div></section>
     ${st.caffeine ? `<section class="card"><h2>Caffeine</h2><div class="stats">${stat(`${fmt(t.caffeine)} mg`,
-      `of ${fmt(st.caffeineMax)} mg`)}${stat(t.lastCaf ? timeLabel(t.lastCaf) : '–', `last caffeine (cutoff ${cutoffText()})`)}</div>${caf.length ?
+      `of ${fmt(g.caffeine)} mg`)}${stat(t.lastCaf ? timeLabel(t.lastCaf) : '–', `last caffeine (cutoff ${cutoffText()})`)}</div>${caf.length ?
       `<div class="tl">${caf.map(e => `<div><span>${timeLabel(e.t)} · ${esc(e.title)}</span><b class="num">${fmt(sumItems(e.items).caffeine)} ` +
       `mg</b></div>`).join('')}</div>` : ''}</section>` : ''}
     <section class="card"><h2>Alcohol</h2>${alc.length ? `<div class="stats">${stat(fmt1(t.alc), 'drinks')}${stat(fmt1(t.std),
@@ -3583,11 +3641,12 @@ async function onCoachPhotos(files){
 // ===================================================================
 // backups, spreadsheets, Calendar
 // ===================================================================
+const BACKUP_VERSION = 1;
 function backupObject(withKey){
   const days = [...S.days.values()].filter(d => d.entries.length || d.train != null).map(d => ({ date: d.date, entries: d.entries.filter(e => !e.status), train: d.train }));
   const o = {
     kind: 'fuel-log-backup',
-    version: 1,
+    version: BACKUP_VERSION,
     exported: new Date().toISOString(),
     settings: S.settings,
     settingsSaved: !!S.meta.settingsSaved,
@@ -3638,12 +3697,17 @@ function normEntry(e, date){
   return o;
 }
 function hash32(str){ let h = 0x811c9dc5; for (let i = 0; i < str.length; i++){ h ^= str.charCodeAt(i); h = Math.imul(h, 16777619) >>> 0; } return h.toString(36); }
-// says whether the backup could be read; the result shows only once everything is stored
-async function restoreText(text){
+// says whether the backup was restored; the result shows only once everything is stored. A backup from a newer Fuel Log could hold
+// fields this copy would drop, so it asks first: Restore anyway goes on (newer = true) and then runs done.
+async function restoreText(text, newer = false, done = null){
   if (S.readOnly){ toast(RO_MSG); return false; }
   let o;
   try { o = JSON.parse(String(text || '').trim()); } catch (e){ toast("That doesn't look like a Fuel Log backup."); return false; }
   if (!o || typeof o !== 'object' || !Array.isArray(o.days)){ toast("That doesn't look like a Fuel Log backup."); return false; }
+  if (!newer && Number(o.version) > BACKUP_VERSION){
+    toast('This backup is from a newer Fuel Log — reload to update first.', null, ['Restore anyway', () => restoreText(text, true).then(ok => { if (ok && done) done(); })]);
+    return false;
+  }
   // group by day first: entries from a day that isn't a real date go to the day of their time (else today)
   const groups = new Map(), grp = k => { if (!groups.has(k)) groups.set(k, { entries: [], train: undefined }); return groups.get(k); };
   let bad = 0; // days or entries that couldn't be read at all
@@ -3708,7 +3772,9 @@ async function restoreText(text){
     for (const [k, f] of Object.entries(normFoods(o.foods))) if (!Object.prototype.hasOwnProperty.call(S.foods, k)){ S.foods[k] = f; n++; }
     if (n) writes.push(saveKV('foods', S.foods));
   }
-  if (o.settings && (o.settingsSaved || o.kind === 'fuel-log-backup') && !S.meta.settingsSaved){ S.settings = mergeSettings(o.settings); writes.push(saveSettings()); }
+  const bset = o.settings && (o.settingsSaved || o.kind === 'fuel-log-backup') ? o.settings : null;
+  if (bset && !S.meta.settingsSaved){ S.settings = mergeSettings(bset); writes.push(saveSettings()); }
+  else if (isObj(bset) && Array.isArray(bset.targetLog) && mergeTargetLog(mergeSettings(bset).targetLog)) writes.push(saveKV('settings', S.settings));
   let key = false;
   if (typeof o.apiKey === 'string' && o.apiKey.trim() && !S.apiKey){ S.apiKey = o.apiKey; writes.push(saveKV('secret', S.apiKey)); key = true; }
   S.meta.moveDone = true; writes.push(saveMeta());
@@ -3915,8 +3981,8 @@ function sbValidate(raw){
   return { p };
 }
 const sbDate = p => p.date > todayKey() ? todayKey() : p.date;
-// the plan day offered next to Today: a meal sent for today between midnight and 4 AM is usually last night's, so yesterday is offered
-const sbPlan = p => sbDate(p) === todayKey() && new Date().getHours() < 4 ? shiftKey(todayKey(), -1) : sbDate(p);
+// the plan day offered next to Today: a meal sent for today in last night's hours (see lastNight) is usually last night's, so yesterday is offered
+const sbPlan = p => sbDate(p) === todayKey() && lastNight() ? shiftKey(todayKey(), -1) : sbDate(p);
 // the day this meal is going on: the plan day unless you picked Today in the review sheet
 const sbDay = R => R.day || R.plan || sbDate(R.p);
 const sbSeen = id => S.sbImported.includes(id) || [...S.days.values()].some(d => d.entries.some(e => e.sbId === id));
@@ -4462,7 +4528,7 @@ document.addEventListener('click', ev => {
     }
     case 'addRecent': { const f = findEntry(b.dataset.id); if (f && tapCheck(f.e.items, 'rc' + f.e.id)) addTap(S.date, copyEntryTo(S.date, f.e)); break; }
     case 'repeat': {
-      if (lateTap(S.date)){ render(); break; } // not offered before 4 AM, when yesterday's meal is still tonight's
+      if (lateTap(S.date)){ render(); break; } // not offered in last night's hours, when yesterday's meal is still tonight's
       const slot = b.dataset.v, y = shiftKey(S.date, -1), list = entriesOf(y).filter(e => e.type === 'meal' && e.meal === slot && !e.status && e.items.length);
       if (!tapCheck(list.flatMap(e => e.items), 'rp' + slot)) break;
       const added = list.map(e => { const c = copyEntryTo(S.date, e, slot); dayOf(S.date).entries.push(c); return c; });
@@ -4932,7 +4998,10 @@ document.addEventListener('click', ev => {
     case 'ibCheck': ibRead(true); break;
     case 'ibSignOut': if (fb) fb.au.signOut(fb.auth).then(() => toast('Signed out of the Supper Board inbox'), () => toast("Couldn't sign out. Try again.")); break;
     case 'sbDiscard': { const it = S.sbQ.shift(); if (it) onSupperBoardDiscarded(it.p.id, it.source); sbNext(); toast('Discarded', it ? () => sbUndo(it) : null); break; }
-    case 'pasteRestore': { const t = ($('#pasteBox') || {}).value || S.pasteText; restoreText(t).then(ok => { if (ok){ S.pasteOpen = false; S.pasteText = ''; render(); } }); break; }
+    case 'pasteRestore': {
+      const t = ($('#pasteBox') || {}).value || S.pasteText, done = () => { S.pasteOpen = false; S.pasteText = ''; render(); };
+      restoreText(t, false, done).then(ok => { if (ok) done(); }); break;
+    }
     case 'undo': { const u = S.undo; toastHide(); if (u) u(); break; }
     case 'toastMore': { const f = S.toastMore; toastHide(); if (f) f(); break; }
   }
