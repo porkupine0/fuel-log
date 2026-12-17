@@ -543,7 +543,7 @@ const fmt1 = n => (Math.round((n || 0) * 10) / 10).toLocaleString('en-US');
 const clone = o => JSON.parse(JSON.stringify(o));
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const plural = (n, w, pl) => `${fmt1(n)} ${Math.abs(n - 1) < 1e-9 ? w : pl || w + 's'}`;
-const norm = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+const norm = s => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 const num = v => { const n = Number(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return isFinite(n) && n > 0 ? n : 0; };
 // Reads a number the person typed: "2", "0.5", "1,5", "1/2", "1 1/2", "½", "1½", "2,500", with an optional unit after ("16 oz", "20g").
 // Returns NaN when it isn't clearly one number (so the caller can show an error instead of logging a wrong amount).
@@ -1299,6 +1299,7 @@ function normFood(f, k){
 function normFoods(obj){
   const out = {};
   if (isObj(obj)) for (const [k, f] of Object.entries(obj)){ const g = SAFE_KEY(k) && normFood(f, k); if (g) out[k] = g; }
+  for (const g of Object.values({ ...out })){ const n = norm(g.name); if (n && !(n in out) && SAFE_KEY(n)) out[n] = g; }
   return out;
 }
 // a negative number never counts (it would subtract from a day); a non-number counts as 0
@@ -1568,7 +1569,7 @@ function cleanItem(raw, exact){
 // saved "your numbers" are for one portion: use them only when Claude's portion is that same portion; otherwise Claude's own (already scaled) numbers stay
 function applyMine(items){
   return items.map(it => {
-    const f = S.foods[norm(it.name)];
+    const key = norm(it.name), f = key ? S.foods[key] : null;
     if (!f || norm(f.portion) !== norm(it.portion)) return it;
     const o = { ...it, portion: f.portion || it.portion, mine: true };
     for (const k of NUTR) o[k] = +f[k] || 0;
@@ -1657,7 +1658,7 @@ async function fixMeal(draft, words, signal){
     const x = raw[k] || {}, said = Number.isInteger(x.from);
     let i = said && x.from >= 0 && x.from < draft.items.length ? x.from : -1;
     if (i < 0) i = views.findIndex((v, j) => !used.has(j) && copied(x, v));
-    if (i < 0 && !said) i = draft.items.findIndex((o, j) => !used.has(j) && norm(o.name) === norm(it.name) && norm(o.portion) === norm(it.portion));
+    if (i < 0 && !said) i = draft.items.findIndex((o, j) => !used.has(j) && norm(it.name) && norm(o.name) === norm(it.name) && norm(o.portion) === norm(it.portion));
     if (i < 0) return applyMine([it])[0];
     const old = draft.items[i], dup = used.has(i);
     used.add(i);
@@ -1989,7 +1990,7 @@ function copyEntryTo(date, src, meal){
   return e;
 }
 function keepAsSaved(e){
-  if (S.saved.some(m => m.from === e.id || norm(m.title) === norm(e.title))) return false;
+  if (S.saved.some(m => m.from === e.id || (norm(e.title) && norm(m.title) === norm(e.title)))) return false;
   if (S.saved.length >= 60){ toast('You have 60 one-tap meals. Remove one in Settings first.'); return false; }
   S.saved = [...S.saved, { id: newId(), from: e.id, title: e.title, type: e.type, desc: e.desc || '', exact: !!e.exact, items: clone(e.items) }];
   saveKV('saved', S.saved);
@@ -2011,7 +2012,8 @@ function learnFrom(items){
     if (!it.edited || it.remember === false) continue;
     const f = { name: it.name, portion: it.portion, kind: it.kind, ml: it.ml || 0, updated: Date.now() };
     for (const k of NUTR) f[k] = +it[k] || 0;
-    S.foods[norm(it.name)] = f; n++;
+    const key = norm(it.name); if (!key) continue;
+    S.foods[key] = f; n++;
   }
   if (n){
     const keys = Object.keys(S.foods);
@@ -2960,7 +2962,7 @@ function editSheet(R){
   const d = R.draft, t = sumItems(d.items), onlyDrinks = typeOf(d.items) !== 'meal';
   const conf = d.confidence === 'high' ? 'Good read.' : d.confidence === 'low' ? 'Rough guess.' : 'Fair estimate.';
   const existing = !R.isNew && findEntry(R.entryId);
-  const saved = existing && S.saved.some(m => m.from === R.entryId || norm(m.title) === norm(existing.e.title));
+  const saved = existing && S.saved.some(m => m.from === R.entryId || (norm(existing.e.title) && norm(m.title) === norm(existing.e.title)));
   return `${head(R.isNew ? 'Check it over' : existing && existing.e.reviewed === false ? 'Check it over' : 'Entry')}
     ${R.deleted ? `<p class="gone">Photo deleted. Only the description and numbers are kept.</p>` : ''}
     <label class="fld" for="ed-title"><span>Name</span><input id="ed-title" data-bind="title" value="${esc(d.title)}" maxlength="40"></label>
@@ -3276,7 +3278,7 @@ function ownSnacks(){
   const r = remaining(S.date);
   const pool = [...S.saved.map(m => ({ name: m.title, items: m.items, src: m })), ...recentFoods(30).map(e => ({ name: e.title, items: e.items, src: e }))];
   const seen = new Set(), list = [];
-  for (const p of pool){ const n = norm(p.name); if (seen.has(n)) continue; seen.add(n); const t = sumItems(p.items); if (t.kcal <= 0) continue; list.push({ p, t }); }
+  for (const p of pool){ const n = norm(p.name) || p.name; if (seen.has(n)) continue; seen.add(n); const t = sumItems(p.items); if (t.kcal <= 0) continue; list.push({ p, t }); }
   const cap = Math.min(400, Math.max(150, r.kcal + 50)), aim = Math.max(100, Math.min(250, r.kcal));
   const score = ({ t }) => (r.protein > 0 ? Math.min(t.protein, r.protein) / Math.max(1, t.kcal) * 400 : 0) - Math.abs(aim - t.kcal) / 20;
   return list.filter(x => x.t.kcal <= cap).sort((a, b) => score(b) - score(a)).slice(0, 4).map(({ p, t }) => ({
