@@ -26,7 +26,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - A number that isn't printed is estimated and named under the numbers and in the item editor ("Not on the label, estimated: sodium."); typing that number yourself clears the mark.
   - On a drink label, a fiber, fat or protein number that is left off is taken as 0 and isn't marked as estimated.
 - **Describe it, or type the numbers.** Describe a meal in words, or enter exact numbers yourself.
-  - A typed description is read by a smaller, cheaper model (Claude Haiku); photos and labels are read by Claude Opus. If Haiku declines or can't take a request, that one read is tried again on Opus.
+  - Every read (typed description, photo or label) uses Claude Opus. A cheaper model was tried for typed descriptions and was dropped on 2026-12-17: it was fine on simple foods but missed half a pizza by up to 43%.
   - Drinks:
     - In "Add food", "This is a drink" takes an amount (oz or ml, or type the unit, like 33 cl) and counts it toward your water.
     - Tick "Alcohol" and type the % ABV (0.5 to 95) and it logs standard drinks instead (ml × ABV × 0.789 ÷ 14, so a 16 oz 7% IPA is about 1.9) and adds nothing to water.
@@ -212,8 +212,7 @@ In the Home Screen app, Google's sign-in window sometimes doesn't come back. Tap
 
 Water, drinks, saved meals and typed numbers work without a key. Photos, labels, descriptions and the "Should I eat this?" answers need it.
 
-**Cost:** you pay Anthropic for what you use, about 2–3¢ a photo, about 1¢ a description (measured on Opus; it varies with the photo and the model). Descriptions now go to Haiku, whose price per token is about a fortieth of Opus's, so a description should cost well under 1¢;
-that figure hasn't been measured.
+**Cost:** you pay Anthropic for what you use, measured on Opus: about 2–3¢ a photo, about 1–2¢ a description; a label read is about 1–2¢ too. It varies with the photo and the meal.
 
 ## Your data
 

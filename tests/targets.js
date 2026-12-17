@@ -22,7 +22,7 @@ const sb = (id, name) => ({ v: 1, id, sentAt: new Date().toISOString(), date: TO
 const sbText = p => `Supper Board → Fuel Log: 1 serving of ${p.name} (${p.meal})\nSBFL1:${JSON.stringify(p)}`;
 const item = o => ({ name: 'Item', portion: '1', kind: 'food', drink_type: 'none', ml: 0, alcohol: false, std_drinks: 0, caffeine_mg: 0, kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium_mg: 0, ...o });
 const meal = (title, items) => ({ title, description: 'x', confidence: 'medium', note: '', items });
-const COST_LINE = 'about 2–3¢ a photo, about 1¢ a description';
+const COST_LINE = 'about 2–3¢ a photo, about 1–2¢ a description';
 
 (async () => {
   const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1', '--directory', ROOT], { stdio: 'ignore' });
@@ -181,12 +181,13 @@ const COST_LINE = 'about 2–3¢ a photo, about 1¢ a description';
       where.push(['Settings page', all]);
       for (const [n, t] of where) ok(t.includes(COST_LINE), `${n} says it`);
       const rx = /(\d[–\-]\d|\d+ to \d+)\s*(¢|cents?)/g, found = new Set((all + where[0][1]).match(rx) || []);
-      ok(found.size === 1 && [...found][0].startsWith('2–3'), 'no other cost figure on screen: ' + [...found].join(', '));
+      const want = new Set(COST_LINE.match(rx));
+      ok(found.size === want.size && [...found].every(x => want.has(x)), 'no other cost figure on screen: ' + [...found].join(', '));
       const readme = fs.readFileSync(path.join(ROOT, 'README.md'), 'utf8');
       ok(readme.includes(COST_LINE), 'README says it');
       ok(!/\d\s*(to|-|–)\s*\d\s*cents/i.test(readme) && !/\d\s*cents/i.test(src) && !/\d\s*(to|-|–)\s*\d\s*cents/i.test(src), 'no "N to M cents" wording left in README or index.html');
       const costs = (readme.match(/\d[–\-]\d¢|\d¢/g) || []).join(' ') + ' ' + (src.match(/\d[–\-]\d¢|\d¢/g) || []).join(' ');
-      ok(new Set(costs.trim().split(' ')).size === 2, 'only the 2–3¢ and 1¢ figures appear in README and index.html: ' + costs.trim());
+      ok(new Set(costs.trim().split(' ')).size === 2, 'only the 2–3¢ and 1–2¢ figures appear in README and index.html: ' + costs.trim());
       ok(/plain text/i.test(await page.textContent('#incKeyWarn')) && /clipboard/i.test(await page.textContent('#incKeyWarn')) && await page.locator('#incKey').count() === 1, 'a warning sits next to "Include my API key"');
       await ctx.close();
     }

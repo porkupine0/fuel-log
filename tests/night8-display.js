@@ -55,8 +55,8 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
 
     console.log('typed description');
     await run(() => readMeal({ text: 'toast with butter' }), [{ data: MEAL }]);
-    ok(calls.length === 1 && calls[0].model === 'claude-haiku-5-5', 'a typed description sends claude-haiku-5-5: ' + (calls[0] && calls[0].model));
-    ok(calls[0] && !('betas' in calls[0]) && !('fallbacks' in calls[0]) && !/fallback/.test(calls[0]._beta), 'and neither betas nor fallbacks');
+    ok(calls.length === 1 && calls[0].model === 'claude-opus-5-5' && calls[0].fallbacks === 'default', 'a typed description sends Opus with fallbacks: ' + (calls[0] && calls[0].model));
+    ok(calls[0] && /server-side-fallback-2026-07-01/.test(calls[0]._beta), 'and the fallback beta header');
     ok(calls[0] && calls[0].output_config && calls[0].output_config.effort === 'medium', 'effort stays medium');
 
     console.log('photo and label');
@@ -67,17 +67,12 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     await run(new Function(photoRead + 'return readLabel({ blob: new Blob([u], { type: "image/png" }) });'), [{ data: LABEL }]);
     ok(calls.length === 1 && calls[0].model === 'claude-opus-5-5' && calls[0].fallbacks === 'default', 'a label read sends Opus with fallbacks: ' + (calls[0] && calls[0].model));
 
-    console.log('Haiku refusal and model errors');
+    console.log('refusals and model errors are not retried on another model');
     let r = await run(() => readMeal({ text: 'toast' }), [{ stop: 'refusal' }, { data: MEAL }]);
-    ok(calls.length === 2 && calls[0].model === 'claude-haiku-5-5' && calls[1].model === 'claude-opus-5-5' && calls[1].fallbacks === 'default',
-      'a Haiku refusal leads to one Opus retry: ' + calls.map(c => c.model).join(' then '));
-    ok(r && r.title === 'Toast', 'and the Opus answer is the result');
-    r = await run(() => readMeal({ text: 'toast' }), [{ status: 400, message: 'model claude-haiku-5-5 does not support output_config.effort' }, { data: MEAL }]);
-    ok(calls.length === 2 && calls[1].model === 'claude-opus-5-5' && r && r.title === 'Toast', 'a 400 that names the model is retried once on Opus');
-    r = await run(() => readMeal({ text: 'toast' }), [{ stop: 'refusal' }]);
-    ok(calls.length === 2 && r && r.error, 'a refusal from Opus too is not retried again: ' + calls.length + ' calls');
+    ok(calls.length === 1 && r && r.error, 'a refusal is one call and an error: ' + calls.length + ' calls');
     r = await run(() => readMeal({ text: 'toast' }), [{ status: 400, message: 'something unrelated to the request' }]);
-    ok(calls.length === 1 && r && r.error, 'an unrelated 400 is not retried');
+    ok(calls.length === 1 && r && r.error, 'a 400 is not retried');
+    ok(!/haiku/i.test(require('fs').readFileSync(require('path').join(ROOT, 'index.html'), 'utf8')), 'no read is routed to Haiku');
 
     console.log('notes end on a whole sentence');
     r = await run(() => readMeal({ text: 'toast' }), [{ data: { ...MEAL, note: LONG_NOTE } }]);

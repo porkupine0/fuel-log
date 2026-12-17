@@ -628,9 +628,8 @@ const standalone = () => window.navigator.standalone === true || (window.matchMe
 const here = () => (location.host + location.pathname).replace(/index\.html$/, '');
 
 const MODEL = 'claude-opus-5-5';
-const LIGHT_MODEL = 'claude-haiku-5-5';
 const SDK_URL = './vendor/anthropic-sdk-0.131.0.js';
-const COST = 'about 2–3¢ a photo, about 1¢ a description'; // the one cost line, shown everywhere (measured)
+const COST = 'about 2–3¢ a photo, about 1–2¢ a description'; // the one cost line, shown everywhere (measured)
 const MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snack', 'Snacks']];
 const MEAL_NAME = Object.fromEntries(MEALS);
 const MULTS = [0.25, 1 / 3, 0.5, 1, 1.5, 2];
@@ -1488,26 +1487,21 @@ async function blobB64(blob){
 }
 async function imageBlocks(blobs){ const out = []; for (const b of blobs) out.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await blobB64(b) } }); return out; }
 
-async function ask({ content, schema, effort = 'medium', signal, light }){
+async function ask({ content, schema, effort = 'medium', signal }){
   if (!S.apiKey) throw { kind: 'nokey' };
   if (navigator.onLine === false) throw { kind: 'offline' };
   let A;
   try { A = await sdk(); } catch (e){ throw { kind: 'offline' }; }
   const client = new A({ apiKey: S.apiKey, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: 120000 });
-  const send = light => client.beta.messages.create({
-    ...(light ? { model: LIGHT_MODEL } : { model: MODEL, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
+  // every read (typed, photo, label) uses Opus: on 2026-12-17 the small model missed half a pizza by up to 43%, and the user chose Opus
+  const send = () => client.beta.messages.create({
+    model: MODEL, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
     max_tokens: 16000, system: SYSTEM, output_config: { effort, format: { type: 'json_schema', schema } },
     messages: [{ role: 'user', content }],
   }, signal ? { signal } : undefined);
   let res;
   try {
-    if (light){
-      try { res = await send(true); } catch (e){
-        const err = classify(e, A);
-        if (err.kind !== 'badreq' || !/model|param/i.test(err.detail || '')) throw e;
-      }
-      if (!res || res.stop_reason === 'refusal') res = await send(false);
-    } else res = await send(false);
+    res = await send();
   } catch (e){ throw classify(e, A); }
   if (res.stop_reason === 'refusal') throw { kind: 'refused' };
   if (res.stop_reason === 'max_tokens') throw { kind: 'bad' };
@@ -1607,7 +1601,7 @@ List each separate food or drink as its own item (a dish made of several ingredi
   `naming the biggest uncertainty (such as hidden oil, butter, dressing or portion size) in one or two short sentences, or an empty note. If there's no food or drink, return no ` +
   `items and say why in the note.` }];
   // when they say they ate only part of it, Claude's numbers are already for that part: saved full-portion numbers must not replace them
-  return cleanMeal(await ask({ content, schema: MEAL_SCHEMA, effort: 'medium', signal, light: !blob }), PARTIAL_RE.test(`${caption || ''} ${blob ? '' : text || ''}`));
+  return cleanMeal(await ask({ content, schema: MEAL_SCHEMA, effort: 'medium', signal }), PARTIAL_RE.test(`${caption || ''} ${blob ? '' : text || ''}`));
 }
 async function readLabel({ blob, caption, signal }){
   const content = [...await imageBlocks([blob]), {
