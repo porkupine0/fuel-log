@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-CyO1bZHuKYbboYHgOoh/GMvsy1qed67fAXlfI/bsf48=' https://www.gstatic.com https://apis.google.com;
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Cb99uTq9zvuTZL1GhageZJmYPiQfAv+q/HiJdGVYK68=' https://www.gstatic.com https://apis.google.com;
   connect-src 'self' https://api.anthropic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;
   img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src https://meal-planning-a2cb7.firebaseapp.com;
   worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
@@ -1731,7 +1731,8 @@ function cleanMeal(r, noMine){
   return { title: str(r.title, 40) || (items[0] ? cutText(items[0].name, 40) : 'Meal'), desc: str(r.description, 240), items,
     confidence: ['high', 'medium', 'low'].includes(r.confidence) ? r.confidence : 'medium', note: noteText(r.note) };
 }
-const typeOf = items => items.length && items.every(it => it.kind === 'water') ? 'water' : items.length && items.every(it => it.kind !== 'food') ? 'drink' : 'meal';
+// an item with no kind (older or hand-made backups) counts as food
+const typeOf = items => items.length && items.every(it => it.kind === 'water') ? 'water' : items.length && items.every(it => (it.kind || 'food') !== 'food') ? 'drink' : 'meal';
 
 // the reads
 async function readMeal({ blob, text, caption, signal }){
