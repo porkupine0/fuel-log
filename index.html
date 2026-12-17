@@ -544,22 +544,47 @@ const clone = o => JSON.parse(JSON.stringify(o));
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const plural = (n, w, pl) => `${fmt1(n)} ${Math.abs(n - 1) < 1e-9 ? w : pl || w + 's'}`;
 // folds accents only on Latin letters (Café → cafe); keeps marks in other scripts (दाल ≠ दिल, й ≠ и); '' when there's no letter or digit
-const norm = s => { const k = String(s || '').normalize('NFKD').replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1').normalize('NFC').toLowerCase()
-  .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim(); return /[\p{L}\p{N}]/u.test(k) ? k : ''; };
-const num = v => { const n = Number(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return isFinite(n) && n > 0 ? n : 0; };
+const fold = s => String(s || '').normalize('NFKD').replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1').normalize('NFC').toLowerCase();
+const norm = s => { const k = fold(s).replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim(); return /[\p{L}\p{N}]/u.test(k) ? k : ''; };
+// search words: norm's folding, plus emoji and symbols kept (a search for 🍙 finds 🍙), and Hebrew and Arabic vowel points ignored
+const HEB_AR_POINTS = /[\u0591-\u05BD\u05BF\u05C1\u05C2\u05C4\u05C5\u05C7\u0610-\u061A\u064B-\u065F\u0670]/g;
+const searchKey = s => fold(s).replace(HEB_AR_POINTS, '').replace(/[\uFE0E\uFE0F]/g, '').replace(/[^\p{L}\p{M}\p{N}\p{S}]+/gu, ' ').trim();
+// at most n UTF-16 units of text, never splitting an emoji, a flag or a letter from its marks; text that fits is returned unchanged
+const SEG = typeof Intl === 'object' && Intl.Segmenter ? new Intl.Segmenter(undefined, { granularity: 'grapheme' }) : null;
+const JOINS = /^(?:[\uDC00-\uDFFF]|[\p{M}\u200D\u{1F3FB}-\u{1F3FF}\u{E0020}-\u{E007F}])/u;
+function cutText(v, n){
+  const s = String(v == null ? '' : v);
+  if (s.length <= n) return s;
+  let end = 0;
+  if (SEG){ for (const g of SEG.segment(s.slice(0, n + 32))){ if (g.index + g.segment.length > n) break; end = g.index + g.segment.length; } return s.slice(0, end); }
+  end = n;
+  while (end > 0 && (JOINS.test(s.slice(end)) || s.charCodeAt(end - 1) === 0x200D)) end--;
+  return s.slice(0, end);
+}
+// Full-width forms (１，５ ｍｌ) and other scripts' digits (١٫٥, १५) read as plain ASCII
+const DIGIT0 = [0x660, 0x6F0, 0x7C0, 0x966, 0x9E6, 0xA66, 0xAE6, 0xB66, 0xBE6, 0xC66, 0xCE6, 0xD66, 0xDE6, 0xE50, 0xED0, 0xF20, 0x1040, 0x17E0, 0x1810];
+const asciiNum = s => String(s).replace(/[\uFF01-\uFF5E]/g, c => String.fromCharCode(c.charCodeAt(0) - 0xFEE0)).replace(/\u066B/g, '.').replace(/\u066C/g, ',')
+  .replace(/\p{Nd}/gu, c => { const p = c.codePointAt(0), z = DIGIT0.find(d => p >= d && p <= d + 9); return z == null ? c : String(p - z); });
+// The one rule for a comma in a number: between groups of three digits it separates thousands ("1,000", "12,500.5"; also a space: "1 000");
+// any other comma is the decimal point ("1,5", "0,500", "12,75", "1 000,5"). A dot is always the decimal point.
+function decText(s){
+  if (/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s)) return s.replace(/,/g, '');
+  if (/^[1-9]\d{0,2}( \d{3})+([.,]\d+)?$/.test(s)) return s.replace(/ /g, '').replace(',', '.');
+  return /^(\d+,\d*|,\d+)$/.test(s) ? s.replace(',', '.') : s;
+}
+const num = v => { const n = Number(decText(asciiNum(v == null ? '' : v).replace(/[^0-9.,\-]/g, ''))); return isFinite(n) && n > 0 ? n : 0; };
 // Reads a number the person typed: "2", "0.5", "1,5", "1/2", "1 1/2", "½", "1½", "2,500", with an optional unit after ("16 oz", "20g").
 // Returns NaN when it isn't clearly one number (so the caller can show an error instead of logging a wrong amount).
 const OZ = 29.5735;
 const UFRAC = { '½': 1 / 2, '⅓': 1 / 3, '⅔': 2 / 3, '¼': 1 / 4, '¾': 3 / 4, '⅕': 1 / 5, '⅖': 2 / 5, '⅗': 3 / 5, '⅘': 4 / 5,
   '⅙': 1 / 6, '⅚': 5 / 6, '⅐': 1 / 7, '⅛': 1 / 8, '⅜': 3 / 8, '⅝': 5 / 8, '⅞': 7 / 8, '⅑': 1 / 9, '⅒': 1 / 10 };
-const amtText = text => String(text == null ? '' : text).replace(/[⁄∕]/g, '/').replace(/[\s ]+/g, ' ').replace(/(\d) ?\/ ?(\d)/g, '$1/$2').trim();
-// the number part alone: "2", "1,5", "2,500", "1/2", "1 1/2", "½", "1½"
+const amtText = text => asciiNum(text == null ? '' : text).replace(/[⁄∕]/g, '/').replace(/[\s ]+/g, ' ').replace(/(\d) ?\/ ?(\d)/g, '$1/$2').trim();
+// the number part alone: "2", "1,5", "2,500", "1 000", "1/2", "1 1/2", "½", "1½"
 function amtNum(s){
   let m, n = NaN;
   if ((m = s.match(/^(\d+)? ?([½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒])$/))) n = (m[1] ? +m[1] : 0) + UFRAC[m[2]];
   else if ((m = s.match(/^(?:(\d+) )?(\d+)\/(\d+)$/))) n = +m[3] > 0 ? (m[1] ? +m[1] : 0) + +m[2] / +m[3] : NaN;
-  else if (/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(s)) n = +s.replace(/,/g, '');
-  else if (/^(\d+[.,]?\d*|[.,]\d+)$/.test(s)) n = +s.replace(',', '.');
+  else if (/^(\d+\.?\d*|\.\d+)$/.test(decText(s))) n = +decText(s);
   return isFinite(n) && n >= 0 ? n : NaN;
 }
 // Unit words people type after a number, by family. "oz" alone counts as fluid ounces in a drink box.
@@ -587,7 +612,7 @@ const WEIGHT_U = ['g', 'kg', 'lb', 'mg'];
 function amountIn(text, kind, bare){
   const { n, unit } = parseAmountU(text), bad = err => ({ n: NaN, err });
   if (isNaN(n)) return bad(kind === 'count' ? 'Type a number of servings, like 1 or 1/2.' :
-    `Couldn't read "${String(text == null ? '' : text).trim().slice(0, 20)}" as a number. Try 12 or 1/2.`);
+    `Couldn't read "${cutText(String(text == null ? '' : text).trim(), 20)}" as a number. Try 12 or 1/2.`);
   if (unit === null || unit === 'count' && kind === 'count') return { n: kind === 'vol' ? n * (VOL_ML[bare] || 1) : n };
   if (kind === 'vol'){
     if (VOL_ML[unit]) return { n: n * VOL_ML[unit] };
@@ -603,7 +628,7 @@ function amountIn(text, kind, bare){
 // a drink under 10 ml is a slip, not a drink: in the ml setting "0.5" is half a liter typed without the L
 function tinyMl(raw, ml){
   if (!(ml > 0)) return '';
-  const s = String(raw == null ? '' : raw).trim().slice(0, 12);
+  const s = cutText(String(raw == null ? '' : raw).trim(), 12);
   if (S.settings.unit === 'oz' && ml < 2 * OZ && parseAmountU(s).unit === null) return `${s} oz? Type '16 oz' or '0.5 L'.`;
   if (Math.round(ml) >= 10) return '';
   return S.settings.unit === 'ml' && parseAmountU(s).unit === null ? `That's ${s} ml, less than a sip. For liters, type ${s} L.` :
@@ -1540,7 +1565,7 @@ const NOTE_MAX = 300;
 function noteText(v){
   const t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
   if (t.length <= NOTE_MAX) return t;
-  const cut = t.slice(0, NOTE_MAX), end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+  const cut = cutText(t, NOTE_MAX), end = Math.max(...['. ', '! ', '? ', '。', '！', '？', '।'].map(x => cut.lastIndexOf(x)));
   return end > 0 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '').replace(/[,;:\-–]+$/, '') + '…';
 }
 const round1 = v => Math.round(v * 10) / 10;
@@ -1549,7 +1574,7 @@ const round1 = v => Math.round(v * 10) / 10;
 function clip(v, n){
   const t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
   if (t.length <= n) return t;
-  let c = t.slice(0, n - 1); const sp = c.lastIndexOf(' ');
+  let c = cutText(t, n - 1); const sp = c.lastIndexOf(' ');
   if (sp >= n * 0.5) c = c.slice(0, sp);
   return c.replace(/[\s,;:.\-–(/]+$/, '') + '…';
 }
@@ -1582,10 +1607,10 @@ function applyMine(items){
 const PARTIAL_RE = /\b(half|halves|quarter|third|bites?|part of|some of|most of|rest of|all but|leftovers?|left over|remaining)\b|\d ?%\s*of\b|[¼½¾⅓⅔⅛]|\d ?\/ ?\d/i;
 function cleanMeal(r, noMine){
   if (!r || typeof r !== 'object') throw { kind: 'bad' };
-  const str = (v, n) => String(v == null ? '' : v).replace(/\s+/g, ' ').trim().slice(0, n);
+  const str = (v, n) => cutText(String(v == null ? '' : v).replace(/\s+/g, ' ').trim(), n);
   const cleaned = (Array.isArray(r.items) ? r.items : []).slice(0, 20).map(x => cleanItem(x));
   const items = noMine ? cleaned : applyMine(cleaned);
-  return { title: str(r.title, 40) || (items[0] ? items[0].name.slice(0, 40) : 'Meal'), desc: str(r.description, 240), items,
+  return { title: str(r.title, 40) || (items[0] ? cutText(items[0].name, 40) : 'Meal'), desc: str(r.description, 240), items,
     confidence: ['high', 'medium', 'low'].includes(r.confidence) ? r.confidence : 'medium', note: noteText(r.note) };
 }
 const typeOf = items => items.length && items.every(it => it.kind === 'water') ? 'water' : items.length && items.every(it => it.kind !== 'food') ? 'drink' : 'meal';
@@ -1593,8 +1618,8 @@ const typeOf = items => items.length && items.every(it => it.kind === 'water') ?
 // the reads
 async function readMeal({ blob, text, caption, signal }){
   const intro = blob ? 'Look at this photo of something the person is about to eat or drink. It may show several items.' :
-    `The person describes what they ate or drank: "${String(text).slice(0, 2500)}"`;
-  const content = [...(blob ? await imageBlocks([blob]) : []), { type: 'text', text: `${intro}${caption ? `\nTheir caption for it: "${caption.slice(0, 300)}"` : ''}${foodHints()}
+    `The person describes what they ate or drank: "${cutText(String(text), 2500)}"`;
+  const content = [...(blob ? await imageBlocks([blob]) : []), { type: 'text', text: `${intro}${caption ? `\nTheir caption for it: "${cutText(caption, 300)}"` : ''}${foodHints()}
 List each separate food or drink as its own item (a dish made of several ingredients, like a sandwich or a salad, is one item). Estimate the ` +
   `amount actually served. If they say how much of it they ate or drank (like half, or all but the crust), give the numbers for just that amount ` +
   `and say so in the portion. Give a short title (at most 40 characters), a one-sentence description, how confident you are, and a short note ` +
@@ -1608,7 +1633,7 @@ async function readLabel({ blob, caption, signal }){
     type: 'text',
     text: `This is a photo of a nutrition facts label (or a package). Read it exactly. Give the product name, the serving size as printed, ` +
       `servings per container (0 if not shown), and the numbers for one serving in "per_serving" (use the serving size as its portion; for a ` +
-      `drink, set kind to "drink" and its ml).${caption ? `\nThe person's caption: "${caption.slice(0, 300)}"` :
+      `drink, set kind to "drink" and its ml).${caption ? `\nThe person's caption: "${cutText(caption, 300)}"` :
       ''} Use the printed numbers exactly. Caffeine: "caffeine_source" is "printed" if the label prints it, "known" if it isn't printed but ` +
       `the product is a known caffeinated one (coffee, tea, energy drink, cola, chocolate), otherwise "none" with 0 caffeine. If another number ` +
       `isn't printed, estimate it, list its field in "estimated" and say so in the note (one or two short sentences). On a drink label, a nutrient it leaves off (fiber, fat, protein) is 0, ` +
@@ -1646,7 +1671,7 @@ async function fixMeal(draft, words, signal){
   const content = [{
     type: 'text',
     text: `Here is a diary entry titled "${draft.title}". Its items, with the amount eaten already applied to the numbers ("exact" ones ` +
-      `were read from a label):\n${JSON.stringify(views)}\nThe person says: "${String(words).slice(0, 500)}"\nReturn the corrected entry: every ` +
+      `were read from a label):\n${JSON.stringify(views)}\nThe person says: "${cutText(String(words), 500)}"\nReturn the corrected entry: every ` +
       `item that should be in it, with numbers for what was actually eaten. For each item give "from": the id of the item it came from, or -1 ` +
       `for a new item. Set "unchanged" to true for an item the person's words don't change, and copy it as it is. Leave out an item only ` +
       `if the person says it wasn't eaten.${foodHints()}`
@@ -1715,7 +1740,7 @@ function placeholder(date, q){
     t: q.t,
     type: 'meal',
     meal: q.meal || mealFor(new Date(q.t)),
-    title: q.kind === 'text' ? String(q.text).slice(0, 40) : q.mode === 'label' ? 'Nutrition label' : 'Photo',
+    title: q.kind === 'text' ? cutText(String(q.text), 40) : q.mode === 'label' ? 'Nutrition label' : 'Photo',
     desc: '',
     caption: q.caption || '',
     src: q.mode === 'label' ? 'label' : q.kind === 'text' ? 'text' : 'photo',
@@ -2077,7 +2102,7 @@ function readOnlyView(){
     <div class="row"><button type="button" class="btn sm" data-act="reload" id="roReload">Reload</button></div></div>`;
 }
 function fallbackView(e){
-  const msg = String((e && (e.message || e.name)) || e || 'Unknown error').slice(0, 160);
+  const msg = cutText(String((e && (e.message || e.name)) || e || 'Unknown error'), 160);
   return `<div class="banner warn" id="fallback" role="alert"><b>This screen couldn't be shown</b>
     <span>Your log is still on this phone. Save a backup now, then try another tab or reload.</span><span class="note">Error: ${esc(msg)}</span>
     <div class="row"><button type="button" class="btn sm" data-act="backup" id="fbBackup">Save a backup</button>
@@ -2510,13 +2535,13 @@ function historyView(){
     ${list}`;
 }
 function searchResults(q){
-  const words = norm(q).split(' ').filter(Boolean);
+  const words = searchKey(q).split(' ').filter(Boolean);
   if (!words.length) return '';
   const hits = [];
   for (const k of [...S.days.keys()].sort().reverse()){
     for (const e of S.days.get(k).entries){
       if (e.status) continue;
-      const hay = norm([e.title, e.desc, e.caption, ...(e.items || []).map(i => i.name)].join(' '));
+      const hay = searchKey([e.title, e.desc, e.caption, ...(e.items || []).map(i => i.name)].join(' '));
       if (words.every(w => hay.includes(w))) hits.push([k, e]);
       if (hits.length >= 80) break;
     }
@@ -3279,7 +3304,7 @@ function ownSnacks(){
   const r = remaining(S.date);
   const pool = [...S.saved.map(m => ({ name: m.title, items: m.items, src: m })), ...recentFoods(30).map(e => ({ name: e.title, items: e.items, src: e }))];
   const seen = new Set(), list = [];
-  for (const p of pool){ const n = norm(p.name) || p.name; if (seen.has(n)) continue; seen.add(n); const t = sumItems(p.items); if (t.kcal <= 0) continue; list.push({ p, t }); }
+  for (const p of pool){ const n = norm(p.name) || searchKey(p.name) || p.name; if (seen.has(n)) continue; seen.add(n); const t = sumItems(p.items); if (t.kcal <= 0) continue; list.push({ p, t }); }
   const cap = Math.min(400, Math.max(150, r.kcal + 50)), aim = Math.max(100, Math.min(250, r.kcal));
   const score = ({ t }) => (r.protein > 0 ? Math.min(t.protein, r.protein) / Math.max(1, t.kcal) * 400 : 0) - Math.abs(aim - t.kcal) / 20;
   return list.filter(x => x.t.kcal <= cap).sort((a, b) => score(b) - score(a)).slice(0, 4).map(({ p, t }) => ({
@@ -3316,7 +3341,7 @@ async function coachGo(){
   try {
     if (mode === 'fit' || mode === 'howmuch'){
       const content = [...await imageBlocks(R.photos.map(p => p.blob)), { type: 'text', text: `${R.photos.length ?
-        'The photo shows food the person is considering.' : ''}${R.text.trim() ? ` They describe it as: "${R.text.trim().slice(0, 300)}".` : ''}
+        'The photo shows food the person is considering.' : ''}${R.text.trim() ? ` They describe it as: "${cutText(R.text.trim(), 300)}".` : ''}
 ${leftText(S.date)}${foodHints()}
 ${mode === 'fit' ?
   'Question: can they eat this without going over what is left? Estimate the whole serving shown or described in "items". Set verdict ' +
@@ -3331,40 +3356,40 @@ ${mode === 'fit' ?
       if (!r || typeof r !== 'object') throw { kind: 'bad' };
       const items = applyMine((Array.isArray(r.items) ? r.items : []).slice(0, 20).map(x => cleanItem(x)));
       R.result = {
-        title: String(r.title || 'This').slice(0, 40),
-        desc: String(r.description || '').slice(0, 240),
+        title: cutText(String(r.title || 'This'), 40),
+        desc: cutText(String(r.description || ''), 240),
         items,
         verdict: ['yes', 'adjust', 'no'].includes(r.verdict) ? r.verdict : 'adjust',
-        headline: String(r.headline || '').slice(0, 120),
-        advice: String(r.advice || '').slice(0, 400),
+        headline: cutText(String(r.headline || ''), 120),
+        advice: cutText(String(r.advice || ''), 400),
         mult: num(r.suggested_multiplier) || 1,
-        portion: String(r.suggested_portion || '').slice(0, 80)
+        portion: cutText(String(r.suggested_portion || ''), 80)
       };
     } else if (mode === 'menu'){
       const content = [...await imageBlocks(R.photos.map(p => p.blob)), { type: 'text',
-        text: `These are photos of a menu. ${leftText(S.date)}${R.text.trim() ? `\nThe person says: "${R.text.trim().slice(0, 300)}".` :
+        text: `These are photos of a menu. ${leftText(S.date)}${R.text.trim() ? `\nThe person says: "${cutText(R.text.trim(), 300)}".` :
         ''}${foodHints()}
 Pick the best 3 dishes on this menu for what they have left, best first, with an estimate for a typical restaurant portion, why it fits, and easy ` +
   `swaps to ask for (like dressing on the side). Then list up to 3 dishes they might skip, with a short reason. Add a short note if anything is ` +
   `uncertain.` }];
       const r = await ask({ content, schema: MENU_SCHEMA, effort: 'medium', signal: readCtl.signal });
       const pk = p => ({
-        name: String(p.name || 'Dish').slice(0, 80),
-        why: String(p.why || '').slice(0, 300),
-        portion: String(p.portion || '').slice(0, 60),
+        name: cutText(String(p.name || 'Dish'), 80),
+        why: cutText(String(p.why || ''), 300),
+        portion: cutText(String(p.portion || ''), 60),
         kcal: Math.round(capN('kcal', p.kcal) / 5) * 5,
         protein: Math.round(capN('protein', p.protein)),
         carbs: Math.round(capN('carbs', p.carbs)),
         fat: Math.round(capN('fat', p.fat)),
-        swaps: (Array.isArray(p.swaps) ? p.swaps : []).slice(0, 4).map(s => String(s).slice(0, 120))
+        swaps: (Array.isArray(p.swaps) ? p.swaps : []).slice(0, 4).map(s => cutText(String(s), 120))
       });
       R.result = {
         picks: (Array.isArray(r.picks) ? r.picks : []).slice(0, 3).map(pk),
         skip: (Array.isArray(r.skip) ? r.skip : []).slice(0, 3).map(s => ({
-          name: String(s.name || '').slice(0, 80),
-          why: String(s.why || '').slice(0, 200)
+          name: cutText(String(s.name || ''), 80),
+          why: cutText(String(s.why || ''), 200)
         })),
-        note: String(r.note || '').slice(0, 300)
+        note: cutText(String(r.note || ''), 300)
       };
       if (!R.result.picks.length) throw { kind: 'bad' };
     } else {
@@ -3374,9 +3399,9 @@ Suggest 4 snacks that fit what's left and suit the time of day. Put foods this p
   ' (none saved yet)'}, and mark those with from_your_foods. Give a portion and numbers for each and a one-line reason.` }];
       const r = await ask({ content, schema: SNACK_SCHEMA, effort: 'low', signal: readCtl.signal });
       const ideas = (Array.isArray(r.ideas) ? r.ideas : []).slice(0, 4).map(p => ({
-        name: String(p.name || 'Snack').slice(0, 80),
-        portion: String(p.portion || '').slice(0, 60),
-        why: String(p.why || '').slice(0, 200),
+        name: cutText(String(p.name || 'Snack'), 80),
+        portion: cutText(String(p.portion || ''), 60),
+        why: cutText(String(p.why || ''), 200),
         mine: !!p.from_your_foods,
         kcal: Math.round(capN('kcal', p.kcal) / 5) * 5,
         protein: Math.round(capN('protein', p.protein)),
@@ -3538,7 +3563,7 @@ function photoSheet(R){
     <button type="button" class="linkish" data-act="phLabel" id="ph-label">It's a nutrition label</button>
     <p class="note">The photo is deleted as soon as it's read.${navigator.onLine === false ? " You're offline, so it'll be read when you're back online." : ''}</p>`;
 }
-function photoCaption(R){ const a = AMOUNTS.find(x => x[0] === R.amount); return [a ? a[2] : '', (R.text || '').trim()].filter(Boolean).join('. ').slice(0, 300); }
+function photoCaption(R){ const a = AMOUNTS.find(x => x[0] === R.amount); return cutText([a ? a[2] : '', (R.text || '').trim()].filter(Boolean).join('. '), 300); }
 function photoTime(R){
   const date = isKey(R.date) ? R.date : isKey(S.date) ? S.date : todayKey();
   if (!/^\d{1,2}:\d{2}/.test(String(R.time || ''))) return entryTime(date);
@@ -3708,6 +3733,8 @@ function csvCell(v){
   if (typeof v !== 'number' && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[",\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
 }
+// UTF-8 with a byte order mark first, so Excel shows café, ½ and Member’s Mark instead of guessing an old code page
+const csvText = rows => '\uFEFF' + rows.map(r => r.map(csvCell).join(',')).join('\r\n');
 const csv1 = v => Math.round((v || 0) * 10) / 10; // grams keep one decimal, so a label's 1.5 g isn't written as 2
 function csvEntries(){
   const rows = [['Date', 'Time', 'Meal', 'Entry', 'Item', 'Portion', 'Amount', 'Calories', 'Protein (g)', 'Carbs (g)', 'Fat (g)', 'Fiber (g)',
@@ -3722,7 +3749,7 @@ function csvEntries(){
           e.exact ? 'yes' : 'no', e.caption || '']);
     }
   }
-  return rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+  return csvText(rows);
 }
 function csvDays(){
   const rows = [['Date', 'Calories', 'Calorie target', 'Protein (g)', 'Carbs (g)', 'Fat (g)', 'Fiber (g)', 'Sugar (g)', 'Sodium (mg)',
@@ -3734,7 +3761,7 @@ function csvDays(){
       csv1(t.sugar), Math.round(t.sodium), Math.round(t.caffeine), Math.round(t.water), Math.round(t.plain), Math.round(t.fromDrinks),
       Math.round(t.drinks * 10) / 10, Math.round(t.alc * 10) / 10, Math.round(t.std * 10) / 10, isTraining(k) ? 'yes' : 'no']);
   }
-  return rows.map(r => r.map(csvCell).join(',')).join('\r\n');
+  return csvText(rows);
 }
 // the water reminder's "every N hours": { n }, or { err } when it can't be read or is outside LIMITS.target.waterEvery
 function waterEveryOf(r){
@@ -3865,7 +3892,7 @@ function sbValidate(raw){
   if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'bad' };
   if (raw.v !== 1) return { error: 'version' };
   const rng = (v, max) => typeof v === 'number' && isFinite(v) && v >= 0 && v <= max;
-  const id = typeof raw.id === 'string' ? raw.id.trim() : '', name = typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+  const id = typeof raw.id === 'string' ? raw.id.trim() : '', name = typeof raw.name === 'string' ? cutText(raw.name.replace(/\s+/g, ' ').trim(), 80) : '';
   if (!id || id.length > 120 || !name) return { error: 'bad' };
   if (typeof raw.date !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(raw.date) || keyOf(parseKey(raw.date)) !== raw.date) return { error: 'bad' };
   if (!MEALS.some(([k]) => k === raw.meal)) return { error: 'bad' };
@@ -3883,7 +3910,7 @@ function sbValidate(raw){
     const bk = ps && typeof ps === 'object' && typeof ps.kcal === 'number' ? ps.kcal : raw.badKcal; // badKcal: kept for a waiting meal
     if (typeof bk === 'number' && isFinite(bk) && (bk < 0 || bk > L.kcal)) p.badKcal = bk;
   }
-  if (Array.isArray(raw.ingredients)) p.ingredients = raw.ingredients.filter(x => typeof x === 'string' && x.trim()).slice(0, 60).map(x => x.replace(/\s+/g, ' ').trim().slice(0, 200));
+  if (Array.isArray(raw.ingredients)) p.ingredients = raw.ingredients.filter(x => typeof x === 'string' && x.trim()).slice(0, 60).map(x => cutText(x.replace(/\s+/g, ' ').trim(), 200));
   if (p.perServing && rng(raw.addOnProtein, L.addOn) && raw.addOnProtein > 0) p.addOnProtein = raw.addOnProtein;
   return { p };
 }
@@ -3942,7 +3969,7 @@ function queueSupperBoard(payloads, source, opts){
   return out;
 }
 // a meal that wasn't added is named by its title when it has one, else "one meal"
-const sbName = raw => raw && typeof raw === 'object' && typeof raw.name === 'string' ? raw.name.replace(/\s+/g, ' ').trim().slice(0, 80) : '';
+const sbName = raw => raw && typeof raw === 'object' && typeof raw.name === 'string' ? cutText(raw.name.replace(/\s+/g, ' ').trim(), 80) : '';
 function sbNames(names){
   const named = names.filter(Boolean), k = names.length - named.length, shown = named.slice(0, 3).map(n => `“${n}”`);
   const rest = named.length - shown.length + k;
@@ -4090,7 +4117,7 @@ function sbReadServings(R){
 function sbAdd(){
   const R = S.sheet, p = R.p; if (!p.perServing) return;
   const n = sbReadServings(R); if (!n) return;
-  const name = (R.name || '').trim().slice(0, 80) || p.name, date = sbDay(R), one = sbItem(p, n, R.addOn, name);
+  const name = cutText((R.name || '').trim(), 80) || p.name, date = sbDay(R), one = sbItem(p, n, R.addOn, name);
   const big = overLogged(one), sig = JSON.stringify([n, !!R.addOn, one.kcal]);
   if (big && big.max){ setErr(R, loggedMax(one, big), 'sb-serv'); renderSheet(); return; }
   if (big && R.bigOk !== sig){ R.bigOk = sig; setErr(R, `${loggedAsk(one, big)} Tap Add again to log it.`, 'sb-serv'); renderSheet(); return; }
@@ -4106,7 +4133,7 @@ function sbEstimate(){
   const R = S.sheet, p = R.p, n = sbReadServings(R); if (!n) return;
   if (navigator.onLine === false){ setErr(R, "You're offline. Try again when you're back online, or enter the numbers yourself."); renderSheet(); return; }
   const text = sbDescribeText({ ...p, name: (R.name || '').trim() || p.name }, n);
-  readNow({ text, caption: '', mode: 'meal', date: sbDay(R), meal: R.meal, sb: { p: { ...p, name: (R.name || '').trim().slice(0, 80) || p.name }, source: R.source, item: R.item, servings: n } });
+  readNow({ text, caption: '', mode: 'meal', date: sbDay(R), meal: R.meal, sb: { p: { ...p, name: cutText((R.name || '').trim(), 80) || p.name }, source: R.source, item: R.item, servings: n } });
 }
 function sbManual(){
   const R = S.sheet, p = R.p, ps = sbServ(R).n, n = ps > 0 && ps <= LIMITS.sb.servings ? ps : p.servingsEaten;
@@ -4116,7 +4143,7 @@ function sbManual(){
     text: '',
     error: '',
     meal: R.meal,
-    manual: { name: (R.name || '').trim().slice(0, 80) || p.name },
+    manual: { name: cutText((R.name || '').trim(), 80) || p.name },
     sb: { p, source: R.source, item: R.item, date: sbDay(R), servings: n }
   });
 }
@@ -4501,7 +4528,7 @@ document.addEventListener('click', ev => {
           abv = v.n;
         }
       } else if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ setErr(R, 'Enter at least the calories.', 'mn-kcal'); renderSheet(); break; }
-      const it = { name: m.name.trim().slice(0, 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : drink ? waterText(ml) : '', kind: drink ? 'drink' : 'food', ml };
+      const it = { name: cutText(m.name.trim(), 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : drink ? waterText(ml) : '', kind: drink ? 'drink' : 'food', ml };
       if (drink) it.dtype = abv ? 'other' : m.dtype || dtypeGuess(it.name);
       if (abv){ it.alcohol = true; it.std = Math.round(ml * abv / 100 * 0.789 / 14 * 100) / 100; }
       for (const k of NUTR) it[k] = n(k);
@@ -4512,7 +4539,7 @@ document.addEventListener('click', ev => {
         R.confirmOk = sig; R.use = why.use; setErr(R, `${why.text.join(' ')} Tap Add again to log it${why.use ? ' as typed' : ''}.`, 'mn-add'); renderSheet(); break;
       }
       const date = R.sb ? R.sb.date : R.date || S.date, sb = R.sb, old = R.replaces;
-      const e = makeEntry(date, drink ? 'drink' : 'meal', [it], { title: it.name.slice(0, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual',
+      const e = makeEntry(date, drink ? 'drink' : 'meal', [it], { title: cutText(it.name, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual',
         exact: !sb && !use, reviewed: true });
       if (use) e.note = use.note;
       if (drink) delete e.meal;
@@ -4556,7 +4583,7 @@ document.addEventListener('click', ev => {
         carbs: p.carbs,
         fat: p.fat
       }], {
-        title: p.name.slice(0, 40),
+        title: cutText(p.name, 40),
         desc: p.why,
         meal: mealFor(new Date()),
         src: 'text',
@@ -4569,7 +4596,7 @@ document.addEventListener('click', ev => {
       const p = R.result.ideas[i]; if (!p) break;
       const items = p.items ? clone(p.items) : [{ name: p.name, portion: p.portion, kind: 'food', ml: 0, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat }];
       if (!tapCheck(items, 'snack' + i, b.id)) break;
-      const e = makeEntry(S.date, typeOf(items), items, { title: p.name.slice(0, 40), desc: p.why || '', src: p.items ? 'recent' : 'text', exact: false, reviewed: true });
+      const e = makeEntry(S.date, typeOf(items), items, { title: cutText(p.name, 40), desc: p.why || '', src: p.items ? 'recent' : 'text', exact: false, reviewed: true });
       if (e.type === 'meal') e.meal = 'snack';
       closeSheet(); addTap(S.date, e); break;
     }
@@ -4699,7 +4726,7 @@ document.addEventListener('click', ev => {
       if (custom && !(typed > 0)){ setErr(R, r.err || 'Servings should be a number above 0, like 1.5 or 1/2.', 'lb-custom'); renderSheet(); break; }
       const SV = LIMITS.servings;
       if (typed > SV.max){ setErr(R, `Servings should be at most ${fmt(SV.max)}. Check the number.`, 'lb-custom'); renderSheet(); break; }
-      const servings = typed || R.servings || 1, it = { ...R.item, name: (R.name || R.item.name).trim().slice(0, 80) || 'Packaged food', mult: servings };
+      const servings = typed || R.servings || 1, it = { ...R.item, name: cutText((R.name || R.item.name).trim(), 80) || 'Packaged food', mult: servings };
       const big = overLogged(it);
       if (big && big.max){ setErr(R, loggedMax(it, big), typed ? 'lb-custom' : 'saveLabel'); renderSheet(); break; }
       if (big && R.bigOk !== servings){
@@ -4707,7 +4734,7 @@ document.addEventListener('click', ev => {
         R.bigOk = servings; setErr(R, `That's a lot — ${what}? Tap Add again to log it.`, typed ? 'lb-custom' : 'saveLabel'); renderSheet(); break;
       }
       const e = makeEntry(R.date, typeOf([it]), [it], {
-        title: it.name.slice(0, 40),
+        title: cutText(it.name, 40),
         desc: R.serving ? `${R.serving} per serving` : '',
         caption: R.caption || '',
         src: 'label',
@@ -4750,7 +4777,7 @@ document.addEventListener('click', ev => {
       const v = id => raw(id) ? rd(id).n : 0;
       const kcal = v('#t-kcal'), protein = v('#t-protein'), carbs = v('#t-carbs'), fat = v('#t-fat'), water = v('#t-water');
       const bad = ['#t-kcal', '#t-protein', '#t-carbs', '#t-fat', '#t-water'].find(id => isNaN(v(id)));
-      const T = LIMITS.target, wt = raw('#t-water').slice(0, 12), over = (k, l) => `${l} should be at most ${fmt(T[k].max)} g.`;
+      const T = LIMITS.target, wt = cutText(raw('#t-water'), 12), over = (k, l) => `${l} should be at most ${fmt(T[k].max)} g.`;
       const err = bad ? rd(bad).err : !(kcal >= T.kcal.min && kcal <= T.kcal.max) ?
         `Calories should be between ${fmt(T.kcal.min)} and ${fmt(T.kcal.max)}.` : !(water > 0) ? 'Enter a water goal above 0.' : water < T.waterMl.min ?
         (st.unit === 'ml' && parseAmountU(wt).unit === null ? `That's ${wt} ml a day. For liters, type ${wt} L.` :

@@ -88,6 +88,9 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
     - A caffeine cutoff up to 16 hours before bed, workout extras up to 5,000 cal and 1,000 g carbs.
   - Every limit sits at or above the most any screen can save (a 20-serving Supper Board meal with its add-on is 140,000 cal), so anything you can log comes back from a backup exactly as it was.
   - In the item editor, a Time later than now on Today is saved as now.
+  - Every amount box reads numbers the same way: a comma between groups of three digits separates thousands ("1,000", "2,500 ml", or with a space, "1 000"),
+    any other comma is the decimal point ("1,5" is 1.5, "0,500" is 0.5), and a dot is always the decimal point ("1.000" is 1). Full-width digits from
+    a Japanese or Chinese keyboard (１，５) and Arabic or Hindi digits work too. Numbers Claude sends back as text follow the same rule.
 - **Drinks and water.**
   - One-tap water sizes ("Remove last" has Undo) and common drinks. The built-in Cola is a 12 oz can of Coca-Cola (140 calories).
   - "Other" takes any amount: a plain number is in your oz or ml setting, and you can type the unit instead (500 ml, 33 cl, 1 L, 16 oz, 2 cups); a weight like 500 g is refused.
@@ -139,6 +142,9 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - Nothing you've logged is affected by reloading.
 - **History.**
   - Every day you've logged, and a search across everything you've eaten. All of it works offline.
+  - Search works in any language: "cafe" finds "Café", part of a Japanese word finds it, an emoji finds that emoji, and Hebrew or Arabic typed
+    without vowel points finds names written with them.
+  - Long names and notes are shortened by whole characters, so an emoji, an accented letter or a Hindi or Thai vowel sign is never cut in half.
   - If Fuel Log is open on Today at midnight, it moves to the new day by itself (it stays put if you're looking at an earlier day).
 - **Targets.**
   - Daily targets. Until you save your own, or add a Claude key, Today shows one "Get set up" card with buttons for the target helper and the optional key; "Not now" dismisses it for good.
@@ -171,6 +177,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - While the log couldn't be opened (read-only), restoring a backup is refused too.
 - **Spreadsheets and backups.**
   - Export every entry or daily totals as CSV (grams keep one decimal, so a label's 1.5 g isn't written as 2; text that starts with = + - or @ gets a ' in front so a spreadsheet doesn't run it as a formula).
+    The files are UTF-8 with a byte order mark, so Excel shows café, ½ and Member’s Mark correctly.
   - Save a backup file, or copy your log to the Home Screen app or another phone. Photos still waiting to be read aren't included, and Fuel Log says so when you back up.
   - "Include my API key" is off by default; if you turn it on, the key goes onto the clipboard or into the file in plain text, so only paste or keep it somewhere private (Settings says so next to the box).
   - Restoring:
