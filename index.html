@@ -1908,13 +1908,16 @@ function moveToToday(id){
 }
 // One tap, Recent, Repeat, copies and the coach's picks log in one tap, so they get the one check on logged amounts here: over a max
 // it's refused; over a warn level the first tap asks and a second tap of the same button within 10 seconds logs it. True when it can be logged.
+// Tapped in a sheet (forId: the button), the message is that sheet's error, so a screen reader hears it there; elsewhere it's a toast.
 let tapAsk = null;
-function tapCheck(items, key){
+function tapCheck(items, key, forId){
   const big = overLoggedAll(items);
   if (!big) return true;
-  if (big.o.max){ toast(`Not added. ${loggedMax(big.it, big.o)}`); return false; }
+  const say = msg => { const R = S.sheet; if (R && forId){ setErr(R, msg, forId, R.kind === 'edit' ? 'bigMsg' : 'error'); renderSheet(); } else toast(msg); };
+  if (big.o.max){ say(`Not added. ${loggedMax(big.it, big.o)}`); return false; }
   if (tapAsk && tapAsk.key === key && Date.now() - tapAsk.at < 10000){ tapAsk = null; return true; }
-  tapAsk = { key, at: Date.now() }; toast(`${loggedAsk(big.it, big.o)} Tap it again to log it.`); return false;
+  const btn = S.sheet && forId && document.getElementById(forId), again = btn ? `${btn.textContent.trim()} once more` : 'it again';
+  tapAsk = { key, at: Date.now() }; say(`${loggedAsk(big.it, big.o)} Tap ${again} to log it.`); return false;
 }
 function removeEntry(id){
   const f = findEntry(id); if (!f) return;
@@ -3493,9 +3496,10 @@ async function onPhoto(file, mode){
   if (S.sheet && S.sheet.kind !== 'coach') closeSheet();
   const R = lateStart({}), at = R.late ? { date: R.date, meal: R.meal, t: entryTime(R.date, R.meal) } : {};
   if (!S.apiKey || navigator.onLine === false || (S.settings.quick && mode !== 'label')){
-    await queueRead({ kind: 'photo', mode, blob, caption, ...at });
+    const id = await queueRead({ kind: 'photo', mode, blob, caption, ...at });
     toast((!S.apiKey ? 'Saved. Add your API key in Settings to read it.' : navigator.onLine === false ? "Saved. It'll be read when you're back online." :
-      'Added. Reading it now…') + (R.late ? ` Put on yesterday as a snack at ${timeLabel(at.t)}.` : ''));
+      'Added. Reading it now…') + (R.late ? ` Put on yesterday as a snack at ${timeLabel(at.t)}.` : ''), ...(R.late && id ? [() => removeEntry(id),
+      ['Today', () => moveToToday(id)]] : []));
     return;
   }
   readNow(mode === 'label' ? { blob, caption, mode } : { blob, caption, mode, ...at });
@@ -3881,8 +3885,10 @@ function sbValidate(raw){
   return { p };
 }
 const sbDate = p => p.date > todayKey() ? todayKey() : p.date;
+// the plan day offered next to Today: a meal sent for today between midnight and 4 AM is usually last night's, so yesterday is offered
+const sbPlan = p => sbDate(p) === todayKey() && new Date().getHours() < 4 ? shiftKey(todayKey(), -1) : sbDate(p);
 // the day this meal is going on: the plan day unless you picked Today in the review sheet
-const sbDay = R => R.day || sbDate(R.p);
+const sbDay = R => R.day || R.plan || sbDate(R.p);
 const sbSeen = id => S.sbImported.includes(id) || [...S.days.values()].some(d => d.entries.some(e => e.sbId === id));
 function sbMark(id){ if (!S.sbImported.includes(id)){ S.sbImported = [...S.sbImported, id].slice(-500); saveKV('sbImported', S.sbImported); } }
 function sbUnmark(id){ if (S.sbImported.includes(id)){ S.sbImported = S.sbImported.filter(x => x !== id); saveKV('sbImported', S.sbImported); } }
@@ -3985,7 +3991,9 @@ function sbBanner(){
 function sbReview(){
   const it = S.sbQ[0]; if (!it) return;
   delete it.later;
-  openSheet({ kind: 'sb', item: it, p: it.p, source: it.source, name: it.p.name, meal: it.p.meal, servings: String(it.p.servingsEaten), addOn: false, day: sbDate(it.p), error: '' });
+  const plan = sbPlan(it.p);
+  openSheet({ kind: 'sb', item: it, p: it.p, source: it.source, name: it.p.name, meal: it.p.meal, servings: String(it.p.servingsEaten), addOn: false, day: plan, plan,
+    error: '' });
 }
 // move on after one is dealt with
 function sbNext(){ sbStore(); if (S.sbQ.length && !S.sbQ[0].later) sbReview(); else if (S.sheet) closeSheet(); }
@@ -4044,7 +4052,7 @@ function sbRefresh(){
 }
 function sbSheet(R){
   const p = R.p, ps = p.perServing, more = S.sbQ.length - 1, sub = p.recipeServings ? ` · the recipe makes ${sbFrac(p.recipeServings)}` : '';
-  const n = sbServ(R).n, day = sbDay(R), plan = sbDate(p);
+  const n = sbServ(R).n, day = sbDay(R), plan = R.plan || sbDate(p);
   return `${head('From Supper Board' + (more > 0 ? ` (${more} more waiting)` : ''))}
     <label class="fld" for="sb-name"><span>Name</span><input id="sb-name" data-bind="name" value="${esc(R.name)}" maxlength="80"></label>
     <label class="fld" for="sb-serv"><span>Servings you ate${esc(sub)}</span><input id="sb-serv" data-bind="servings" inputmode="decimal" autocomplete="off" value="${esc(R.servings)}"></label>
@@ -4527,14 +4535,14 @@ document.addEventListener('click', ev => {
     case 'coachLog': {
       const res = R.result, m = b.dataset.v === 'suggested' ? Math.max(0.1, Math.min(4, res.mult || 1)) : 1;
       const items = res.items.map(it => ({ ...it, mult: (it.mult || 1) * m }));
-      if (!items.length || !tapCheck(items, 'coach' + b.dataset.v)) break;
+      if (!items.length || !tapCheck(items, 'coach' + b.dataset.v, b.id)) break;
       const e = makeEntry(S.date, typeOf(items), items, { title: res.title, desc: res.desc, src: 'photo', exact: false, reviewed: true });
       if (e.type === 'meal') e.meal = mealFor(new Date(e.t));
       if (R.resMode === 'fit' || R.resMode === 'howmuch') e.src = R.photos.length ? 'photo' : 'text';
       closeSheet(); addTap(S.date, e); break;
     }
     case 'coachPick': {
-      const p = R.result.picks[i]; if (!p || !tapCheck([p], 'pick' + i)) break;
+      const p = R.result.picks[i]; if (!p || !tapCheck([p], 'pick' + i, b.id)) break;
       const e = makeEntry(S.date, 'meal', [{
         name: p.name,
         portion: p.portion,
@@ -4557,7 +4565,7 @@ document.addEventListener('click', ev => {
     case 'coachSnack': {
       const p = R.result.ideas[i]; if (!p) break;
       const items = p.items ? clone(p.items) : [{ name: p.name, portion: p.portion, kind: 'food', ml: 0, kcal: p.kcal, protein: p.protein, carbs: p.carbs, fat: p.fat }];
-      if (!tapCheck(items, 'snack' + i)) break;
+      if (!tapCheck(items, 'snack' + i, b.id)) break;
       const e = makeEntry(S.date, typeOf(items), items, { title: p.name.slice(0, 40), desc: p.why || '', src: p.items ? 'recent' : 'text', exact: false, reviewed: true });
       if (e.type === 'meal') e.meal = 'snack';
       closeSheet(); addTap(S.date, e); break;
@@ -4672,9 +4680,9 @@ document.addEventListener('click', ev => {
     case 'keepEntry': { const f = findEntry(R.entryId); if (f && keepAsSaved(f.e)){ toast(`${f.e.title} is now a one-tap meal`); renderSheet(); } break; }
     case 'copyToday': {
       const f = findEntry(R.entryId);
-      if (f && tapCheck(f.e.items, 'cp' + f.e.id)){ closeSheet(); const c = copyEntryTo(todayKey(), f.e); S.date = todayKey(); addTap(todayKey(), c); } break;
+      if (f && tapCheck(f.e.items, 'cp' + f.e.id, 'copyToday')){ closeSheet(); const c = copyEntryTo(todayKey(), f.e); S.date = todayKey(); addTap(todayKey(), c); } break;
     }
-    case 'copyAgain': { const f = findEntry(R.entryId); if (f && tapCheck(f.e.items, 'ca' + f.e.id)){ closeSheet(); addTap(f.date, copyEntryTo(f.date, f.e, f.e.meal)); } break; }
+    case 'copyAgain': { const f = findEntry(R.entryId); if (f && tapCheck(f.e.items, 'ca' + f.e.id, 'copyAgain')){ closeSheet(); addTap(f.date, copyEntryTo(f.date, f.e, f.e.meal)); } break; }
     case 'delEntry': {
       if (!R.confirmDel){ R.confirmDel = true; renderSheet(); break; }
       const f = findEntry(R.entryId); closeSheet();
@@ -4705,7 +4713,8 @@ document.addEventListener('click', ev => {
       });
       if (e.type === 'meal') e.meal = R.meal;
       if (R.t) e.t = R.t; else if (R.late) e.t = entryTime(R.date, e.meal);
-      closeSheet(); addEntry(R.date, e); break;
+      closeSheet(); addEntry(R.date, e, true);
+      toast(`Added ${e.title}${R.date !== S.date ? ` to ${dayWord(R.date)}` : ''}${cafNote(e)}`, () => removeEntry(e.id)); break;
     }
 
     // stats and history

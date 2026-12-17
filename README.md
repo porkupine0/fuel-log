@@ -59,7 +59,8 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - After midnight:
     - Between midnight and 4 AM on Today, the photo, describe, numbers and label sheets show Today and Yesterday chips, starting on Yesterday's snack at 11:59 PM, so something eaten after midnight goes on last night instead of the new day.
     - Tap Dinner for a late dinner (at its usual time) or Today for a snack now, and the meal and time follow the day you pick.
-    - A quick snap (no questions asked) in that window goes on yesterday as a snack at 11:59 PM too, and the message says so.
+    - A quick snap (no questions asked) in that window goes on yesterday as a snack at 11:59 PM too, and the message says so, with **Today** and **Undo**.
+    - A Supper Board meal sent for today offers Today and Yesterday the same way, starting on Yesterday (below).
     - So does everything you add in one tap in that window: the water buttons and Other water, drinks, One tap (your standard foods too), Recent, Copy to today, Add it again and the "Should I eat this?" picks. The message says "Added Coffee, black to yesterday at 11:59 PM" with **Today** (moves it to today, at the time you logged it) and **Undo**. If a big amount asks for a second tap first, the second tap logs it the same way.
     - "Repeat yesterday's …" isn't offered before 4 AM, since yesterday's meal is still tonight's.
 - **Number limits.** One table of limits covers every box that takes a number.
@@ -70,6 +71,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
     - This applies in Add food, label servings, Supper Board's Add (20 servings at 608 cal is 12,160 cal) and the item editor. The editor asks about a new
       entry's items and about items whose numbers or size you changed, so renaming an entry never asks.
     - One tap, Recent, Repeat yesterday, Copy and the coach's "Log this" ask with a message; a second tap of the same button within 10 seconds logs it.
+      Copy to today, Add it again and the coach's buttons are in a sheet, so there the message shows in the sheet, names the button ("Tap Add it again once more"), and is read out.
   - An impossible amount is refused with a message:
     - Over 150,000 cal; 50,000 g of protein, carbs, fat or sugar; 5,000 g fiber; 200,000 mg sodium; 20,000 mg caffeine; or 50 L for one item (so a typed 10,000,000 cal never reaches Today or Stats).
     - That includes the size: the item editor's chips and Other box refuse a size that logs over a limit ("1,000 × Cottage cheese logs 220,000 cal…"),
@@ -101,6 +103,8 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - In Supper Board, send a meal with the servings you ate; on Today, tap "Paste from Supper Board" (or paste the text into the box if the phone won't let Fuel Log read the clipboard).
   - You check the name, meal, day and servings, and the totals are the recipe's per-serving numbers times what you ate.
   - A meal from an earlier plan day (a leftover you're eating today) shows two day chips, Today and the plan day, with the plan day chosen; the Add button, and the numbers-by-hand and Claude-estimate paths, use the day you pick.
+  - Between midnight and 4 AM a meal sent for today (Supper Board's default) is usually last night's, so it shows Today and Yesterday, with Yesterday
+    chosen (a dinner then goes on at your usual dinner time); from 4 AM it goes on today.
   - The entry's portion reads like "½ serving (recipe makes 8)" (with "+ protein add-on" on the end when you turned the add-on on, for meals added from now on).
   - A protein, carbs or fat number Supper Board didn't send shows as "not sent" (it logs as 0; you can edit it).
   - If the recipe has a protein add-on, it's a switch that starts off; turning it on adds its protein and about 4 calories per gram of it.
@@ -208,7 +212,8 @@ In the Home Screen app, Google's sign-in window sometimes doesn't come back. Tap
 
 Water, drinks, saved meals and typed numbers work without a key. Photos, labels, descriptions and the "Should I eat this?" answers need it.
 
-**Cost:** you pay Anthropic for what you use, about 2–3¢ a photo, about 1¢ a description (measured on Opus; it varies with the photo and the model). Descriptions now go to Haiku, so they should cost less than that; the figure hasn't been re-measured.
+**Cost:** you pay Anthropic for what you use, about 2–3¢ a photo, about 1¢ a description (measured on Opus; it varies with the photo and the model). Descriptions now go to Haiku, whose price per token is about a fortieth of Opus's, so a description should cost well under 1¢;
+that figure hasn't been measured.
 
 ## Your data
 

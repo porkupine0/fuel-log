@@ -49,3 +49,6 @@ NODE_PATH=$(npm root -g) node tests/run-all.js
 - `tests/smoke.js`: a Playwright check of the Supper Board paste flow and the inbox at 390 px (`node tests/smoke.js`; needs Playwright with Chromium and python3).
 - `tests/fbmock.js`: a small fake of the Firebase modules that `smoke.js` serves in place of the real ones.
 - `tests/display.js`: Stats y-axis labels sit fully inside the chart at 320 and 390 px; the Today row shows grams to one decimal like the entry sheet; the editor sub-line for an item with no portion reads "½ of the item"; Fuel Facts is true with only water logged; and a drink label's omitted fiber, fat and protein are not marked estimated.
+- `tests/night8.js`: between midnight and 4 AM a Supper Board meal sent for today offers Today and Yesterday (Yesterday chosen, at dinner's usual time),
+  and 4:00 AM exactly is daytime; a label put on yesterday says so; a late quick snap's toast has Today and Undo; in a sheet, Copy to today and Add it
+  again over a limit speak in the sheet's live region, tied to the button, instead of a toast (One tap off a sheet still asks by toast).

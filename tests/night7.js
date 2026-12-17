@@ -96,7 +96,9 @@ async function waitForServer(){
       await A.keyboard.press('Escape');
       const done = await A.waitForFunction(() => [...S.days.values()].some(d => d.entries.some(e => e.title === 'Banana' && !e.status)), null, { timeout: 10000 })
         .then(() => true, () => false);
-      const s2 = await stored(A, id);
+      // the entry changes in memory before doneWith stores the day and takes the read off the stored queue, so wait for the stored state
+      let s2 = await stored(A, id);
+      for (let i = 0; i < 50 && done && !(s2.queue === 0 && s2.title === 'Banana' && !s2.status); i++){ await A.waitForTimeout(100); s2 = await stored(A, id); }
       ok(done && s2.queue === 0 && s2.title === 'Banana' && !s2.status, `A reads it once it has the entry (${JSON.stringify(s2)}, ${calls} call)`);
       ok(calls === 1, 'with one Claude call');
       await c2.close();

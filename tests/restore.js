@@ -202,7 +202,8 @@ const sbText = p => `Supper Board → Fuel Log: 1 serving of ${p.name} (${p.meal
 
       // someone who saved settings never sees it
       ({ page, errors, ctx } = await newPage());
-      await page.evaluate(() => { S.meta.settingsSaved = true; saveMeta(); S.settings.kcal = 2500; saveKV('settings', S.settings); S.apiKey = 'sk-test'; saveKV('secret', 'sk-test'); });
+      await page.evaluate(() => { S.meta.settingsSaved = true; S.settings.kcal = 2500; S.apiKey = 'sk-test';
+        return Promise.all([saveMeta(), saveKV('settings', S.settings), saveKV('secret', 'sk-test')]); });
       await page.reload(); await page.waitForSelector('#describe');
       ok(await page.locator('#setupCard').count() === 0, 'never shown when settings were saved');
       ok(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
