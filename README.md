@@ -26,6 +26,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - A number that isn't printed is estimated and named under the numbers and in the item editor ("Not on the label, estimated: sodium."); typing that number yourself clears the mark.
   - On a drink label, a fiber, fat or protein number that is left off is taken as 0 and isn't marked as estimated.
 - **Describe it, or type the numbers.** Describe a meal in words, or enter exact numbers yourself.
+  - A typed description is read by a smaller, cheaper model (Claude Haiku); photos and labels are read by Claude Opus. If Haiku declines or can't take a request, that one read is tried again on Opus.
   - Drinks:
     - In "Add food", "This is a drink" takes an amount (oz or ml, or type the unit, like 33 cl) and counts it toward your water.
     - Tick "Alcohol" and type the % ABV (0.5 to 95) and it logs standard drinks instead (ml × ABV × 0.789 ÷ 14, so a 16 oz 7% IPA is about 1.9) and adds nothing to water.
@@ -124,6 +125,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - A different portion (2 bananas after you saved 1 medium) keeps Claude's own scaled numbers.
   - Undo on "Added … and remembered your numbers" or "Saved, and remembered your numbers" also puts back the numbers you had remembered before (or forgets them if there were none), so a typo isn't reused.
 - **Today.**
+  - Grams show to one decimal everywhere (rows, Fuel Facts, History, Stats, search results, the Claude answers); whole numbers have no .0.
   - Each row shows its protein, carbs and fat to one decimal, like the entry sheet.
   - Fuel Facts counts food entries ("1 entry logged plus water" when water is logged too); with only water it says "No food logged yet", and with nothing it says "Nothing logged yet".
 - **Stats.** Daily, weekly and monthly calories, macros, water, alcohol and caffeine, compared with the period before.
@@ -206,7 +208,7 @@ In the Home Screen app, Google's sign-in window sometimes doesn't come back. Tap
 
 Water, drinks, saved meals and typed numbers work without a key. Photos, labels, descriptions and the "Should I eat this?" answers need it.
 
-**Cost:** you pay Anthropic for what you use, about 2–3¢ a photo, about 1¢ a description (measured; it varies with the photo and the model).
+**Cost:** you pay Anthropic for what you use, about 2–3¢ a photo, about 1¢ a description (measured on Opus; it varies with the photo and the model). Descriptions now go to Haiku, so they should cost less than that; the figure hasn't been re-measured.
 
 ## Your data
 

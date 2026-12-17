@@ -76,7 +76,7 @@ const sbText = p => `Supper Board → Fuel Log: 1 serving of ${p.name} (${p.meal
       const m = a.find(e => e.id === 'items-1');
       ok(m && Array.isArray(m.items) && m.items.length === 0, 'non-array items become []');
       ok(/Restored 4 entries/.test(t1), 'the toast says what was restored: ' + t1);
-      ok(/4 entries couldn't be read/.test(t1), "the toast says 4 entries couldn't be read (null, text, 42 and the bad day)");
+      ok(/4 days or entries couldn't be read/.test(t1), "the toast says 4 days or entries couldn't be read (null, text, 42 and the bad day)");
       const ids1 = a.map(e => e.id).sort();
       await page.evaluate(t => restoreText(t), text); await settle(page);
       const b = await stored(page), t2 = await toastText(page);
@@ -116,7 +116,7 @@ const sbText = p => `Supper Board → Fuel Log: 1 serving of ${p.name} (${p.meal
       ok(/Nothing new/.test(await toastText(page)), 'and says so: ' + await toastText(page));
       const noDay = JSON.stringify({ kind: 'fuel-log-backup', version: 1, days: [{ date: 'nope', entries: [{ type: 'meal', title: 'Lost', items: [] }] }] });
       await page.evaluate(t => restoreText(t), noDay); await settle(page);
-      ok(/1 entry couldn't be read/.test(await toastText(page)), "with no time and no valid day it still can't be placed: " + await toastText(page));
+      ok(/1 day or entry couldn't be read/.test(await toastText(page)), "with no time and no valid day it still can't be placed: " + await toastText(page));
       ok(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
       await page.context().close();
     }

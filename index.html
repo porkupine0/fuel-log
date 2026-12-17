@@ -626,6 +626,7 @@ const standalone = () => window.navigator.standalone === true || (window.matchMe
 const here = () => (location.host + location.pathname).replace(/index\.html$/, '');
 
 const MODEL = 'claude-opus-5-5';
+const LIGHT_MODEL = 'claude-haiku-5-5';
 const SDK_URL = './vendor/anthropic-sdk-0.131.0.js';
 const COST = 'about 2–3¢ a photo, about 1¢ a description'; // the one cost line, shown everywhere (measured)
 const MEALS = [['breakfast', 'Breakfast'], ['lunch', 'Lunch'], ['dinner', 'Dinner'], ['snack', 'Snacks']];
@@ -1346,7 +1347,7 @@ function isTraining(date){
 }
 function workoutRow(date){
   const st = S.settings, on = isTraining(date), planned = plannedTraining(date), isToday = date === todayKey();
-  const extra = `+${fmt(st.train.kcal)} cal${+st.train.carbs ? ` · +${fmt(st.train.carbs)} g carbs` : ''}`;
+  const extra = `+${fmt(st.train.kcal)} cal${+st.train.carbs ? ` · +${fmt1(st.train.carbs)} g carbs` : ''}`;
   const sub = planned ? (on ? 'On your plan. Uncheck it if you skip your workout.' : 'Skipped, so the extra is off.')
     : on ? 'Extra added for your workout.' : isToday ? 'Check it if you work out today.' : 'Check it if you worked out.';
   return `<label class="workout${on ? ' on' : ''}" for="trainBox"><input type="checkbox" id="trainBox" data-train="1"${on ? ' checked' :
@@ -1479,19 +1480,26 @@ async function blobB64(blob){
 }
 async function imageBlocks(blobs){ const out = []; for (const b of blobs) out.push({ type: 'image', source: { type: 'base64', media_type: 'image/jpeg', data: await blobB64(b) } }); return out; }
 
-async function ask({ content, schema, effort = 'medium', signal }){
+async function ask({ content, schema, effort = 'medium', signal, light }){
   if (!S.apiKey) throw { kind: 'nokey' };
   if (navigator.onLine === false) throw { kind: 'offline' };
   let A;
   try { A = await sdk(); } catch (e){ throw { kind: 'offline' }; }
   const client = new A({ apiKey: S.apiKey, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: 120000 });
+  const send = light => client.beta.messages.create({
+    ...(light ? { model: LIGHT_MODEL } : { model: MODEL, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default' }),
+    max_tokens: 16000, system: SYSTEM, output_config: { effort, format: { type: 'json_schema', schema } },
+    messages: [{ role: 'user', content }],
+  }, signal ? { signal } : undefined);
   let res;
   try {
-    res = await client.beta.messages.create({
-      model: MODEL, max_tokens: 16000, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
-      system: SYSTEM, output_config: { effort, format: { type: 'json_schema', schema } },
-      messages: [{ role: 'user', content }],
-    }, signal ? { signal } : undefined);
+    if (light){
+      try { res = await send(true); } catch (e){
+        const err = classify(e, A);
+        if (err.kind !== 'badreq' || !/model|param/i.test(err.detail || '')) throw e;
+      }
+      if (!res || res.stop_reason === 'refusal') res = await send(false);
+    } else res = await send(false);
   } catch (e){ throw classify(e, A); }
   if (res.stop_reason === 'refusal') throw { kind: 'refused' };
   if (res.stop_reason === 'max_tokens') throw { kind: 'bad' };
@@ -1526,6 +1534,13 @@ function errText(err){
 const retryable = err => ['offline', 'busy', 'rate'].includes(err && err.kind);
 
 // cleaning what comes back: numbers that make sense, at most 20 items
+const NOTE_MAX = 300;
+function noteText(v){
+  const t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
+  if (t.length <= NOTE_MAX) return t;
+  const cut = t.slice(0, NOTE_MAX), end = Math.max(cut.lastIndexOf('. '), cut.lastIndexOf('! '), cut.lastIndexOf('? '));
+  return end > 0 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '').replace(/[,;:\-–]+$/, '') + '…';
+}
 const round1 = v => Math.round(v * 10) / 10;
 // grams and label calories keep one decimal (4 servings of 0.5 g fat is 2 g); photo estimates round calories to the nearest 5; show them with fmt/fmt1
 // cuts long text at a word boundary and marks it with an ellipsis, instead of chopping mid-word
@@ -1569,7 +1584,7 @@ function cleanMeal(r, noMine){
   const cleaned = (Array.isArray(r.items) ? r.items : []).slice(0, 20).map(x => cleanItem(x));
   const items = noMine ? cleaned : applyMine(cleaned);
   return { title: str(r.title, 40) || (items[0] ? items[0].name.slice(0, 40) : 'Meal'), desc: str(r.description, 240), items,
-    confidence: ['high', 'medium', 'low'].includes(r.confidence) ? r.confidence : 'medium', note: str(r.note, 200) };
+    confidence: ['high', 'medium', 'low'].includes(r.confidence) ? r.confidence : 'medium', note: noteText(r.note) };
 }
 const typeOf = items => items.length && items.every(it => it.kind === 'water') ? 'water' : items.length && items.every(it => it.kind !== 'food') ? 'drink' : 'meal';
 
@@ -1581,10 +1596,10 @@ async function readMeal({ blob, text, caption, signal }){
 List each separate food or drink as its own item (a dish made of several ingredients, like a sandwich or a salad, is one item). Estimate the ` +
   `amount actually served. If they say how much of it they ate or drank (like half, or all but the crust), give the numbers for just that amount ` +
   `and say so in the portion. Give a short title (at most 40 characters), a one-sentence description, how confident you are, and a short note ` +
-  `naming the biggest uncertainty (such as hidden oil, butter, dressing or portion size), or an empty note. If there's no food or drink, return no ` +
+  `naming the biggest uncertainty (such as hidden oil, butter, dressing or portion size) in one or two short sentences, or an empty note. If there's no food or drink, return no ` +
   `items and say why in the note.` }];
   // when they say they ate only part of it, Claude's numbers are already for that part: saved full-portion numbers must not replace them
-  return cleanMeal(await ask({ content, schema: MEAL_SCHEMA, effort: 'medium', signal }), PARTIAL_RE.test(`${caption || ''} ${blob ? '' : text || ''}`));
+  return cleanMeal(await ask({ content, schema: MEAL_SCHEMA, effort: 'medium', signal, light: !blob }), PARTIAL_RE.test(`${caption || ''} ${blob ? '' : text || ''}`));
 }
 async function readLabel({ blob, caption, signal }){
   const content = [...await imageBlocks([blob]), {
@@ -1594,7 +1609,7 @@ async function readLabel({ blob, caption, signal }){
       `drink, set kind to "drink" and its ml).${caption ? `\nThe person's caption: "${caption.slice(0, 300)}"` :
       ''} Use the printed numbers exactly. Caffeine: "caffeine_source" is "printed" if the label prints it, "known" if it isn't printed but ` +
       `the product is a known caffeinated one (coffee, tea, energy drink, cola, chocolate), otherwise "none" with 0 caffeine. If another number ` +
-      `isn't printed, estimate it, list its field in "estimated" and say so in the note. On a drink label, a nutrient it leaves off (fiber, fat, protein) is 0, ` +
+      `isn't printed, estimate it, list its field in "estimated" and say so in the note (one or two short sentences). On a drink label, a nutrient it leaves off (fiber, fat, protein) is 0, ` +
       `not estimated: don't list it in "estimated".`
   }];
   const r = await ask({ content, schema: LABEL_SCHEMA, effort: 'medium', signal });
@@ -1609,7 +1624,7 @@ async function readLabel({ blob, caption, signal }){
   if (item.kind === 'drink') for (const k of ['fiber', 'fat', 'protein']) if (!item[k]) { const i = est.indexOf(k); if (i >= 0) est.splice(i, 1); }
   if (src === 'known' && item.caffeine > 0) est.push('caffeine');
   if (est.length) item.est = est;
-  return { name: item.name, serving: item.portion, perContainer: num(r.servings_per_container), item, note: String(r.note || '').slice(0, 200) };
+  return { name: item.name, serving: item.portion, perContainer: num(r.servings_per_container), item, note: noteText(r.note) };
 }
 const EST_WORD = { kcal: 'calories', protein: 'protein', carbs: 'carbs', fat: 'fat', fiber: 'fiber', sugar: 'sugar', sodium: 'sodium', caffeine: 'caffeine', ml: 'volume' };
 const estText = it => Array.isArray(it.est) && it.est.length ? `${it.exact ? 'Not on the label, estimated' : 'Estimated'}: ${it.est.map(k => EST_WORD[k] || k).join(', ')}.` : '';
@@ -2191,7 +2206,7 @@ function factsLabel(t, g){
   const pct = (v, goal) => goal > 0 ? Math.round(v / goal * 100) : 0;
   const bar = (v, goal, cls, limit) => `<span class="track"><span class="fill ${cls}${goal > 0 && v > goal * 1.05 && (limit || cls !== 'w') ?
     ' over' : ''}" style="width:${Math.min(100, goal > 0 ? v / goal * 100 : 0).toFixed(1)}%"></span></span>`;
-  const row = (name, v, unit, goal, cls, limit, sub) => `<div class="frow"><span><b>${name}</b> <span class="num">${fmt(v)}${unit}</span></span>` +
+  const row = (name, v, unit, goal, cls, limit, sub) => `<div class="frow"><span><b>${name}</b> <span class="num">${unit === ' g' ? fmt1(v) : fmt(v)}${unit}</span></span>` +
     `<span class="pct num">${pct(v, goal)}%</span>${bar(v, goal, cls, limit)}${sub ? `<span class="sub">${sub}</span>` : ''}</div>`;
   const left = g.kcal - t.kcal;
   const serv = t.n ? `${plural(t.n, 'entry', 'entries')} logged${t.water > 0 ? ' plus water' : ''}` : t.water > 0 ? 'No food logged yet' : 'Nothing logged yet';
@@ -2342,7 +2357,7 @@ function delta(now, before, unit, better){
   if (before == null) return '';
   const diff = now - before; if (Math.abs(diff) < 0.5) return '<div class="d dsame">Same as before</div>';
   const cls = !better ? 'dsame' : (better === 'up') === (diff > 0) ? 'dgood' : 'dbad';
-  return `<div class="d ${cls}">${diff > 0 ? '▲' : '▼'} ${fmt(Math.abs(diff))}${unit} vs previous</div>`;
+  return `<div class="d ${cls}">${diff > 0 ? '▲' : '▼'} ${unit === ' g' ? fmt1(Math.abs(diff)) : fmt(Math.abs(diff))}${unit} vs previous</div>`;
 }
 function statsView(){
   const days = periodDays(), A = aggregate(days), st = S.settings, mode = S.statMode;
@@ -2381,9 +2396,9 @@ function statsView(){
       null))}${stat(`${A.kcalOK} of ${A.basis.length}`, 'days within 10% of target')}${stat(`${A.logged.length} of ${A.n}`,
       'days logged')}${stat(fmt(A.sum('kcal')), `calories this ${mode}`)}</div></section>`);
   sec.push(`<section class="card"><h2>Macros</h2>
-    <div class="stats">${stat(`${fmt(A.avg('protein'))} g`, 'protein a day', delta(A.avg('protein'), prev(P.avg('protein')), ' g',
-      'up'))}${stat(`${A.protOK} of ${A.basis.length}`, 'days you hit protein')}${stat(`${fmt(A.avg('carbs'))} g`,
-      'carbs a day')}${stat(`${fmt(A.avg('fat'))} g`, 'fat a day')}</div>
+    <div class="stats">${stat(`${fmt1(A.avg('protein'))} g`, 'protein a day', delta(A.avg('protein'), prev(P.avg('protein')), ' g',
+      'up'))}${stat(`${A.protOK} of ${A.basis.length}`, 'days you hit protein')}${stat(`${fmt1(A.avg('carbs'))} g`,
+      'carbs a day')}${stat(`${fmt1(A.avg('fat'))} g`, 'fat a day')}</div>
     <h3>Where calories came from</h3><div class="split" role="img" aria-label="Protein ${Math.round(p / tot * 100)}%, ` +
       `carbs ${Math.round(c / tot * 100)}%, fat ${Math.round(f / tot * 100)}%"><span style="width:${p / tot * 100}%;background:var(--beet)"></span>` +
       `<span style="width:${c / tot * 100}%;background:var(--grain)"></span><span style="width:${f / tot * 100}%;background:var(--avocado)"></span>` +
@@ -2435,8 +2450,8 @@ function dayStats(date){
   const caf = all.filter(e => sumItems(e.items).caffeine > 0);
   const alc = all.filter(e => sumItems(e.items).alc > 0);
   return `<section class="card"><h2>Calories by meal</h2>${chartSvg(byMeal.map(m => ({ v: m.v, title: `${m.l}: ${fmt(m.v)} calories`, tick: m.l })), 0, { label: 'Calories by meal' })}
-      <div class="stats">${stat(fmt(t.kcal), `of ${fmt(g.kcal)} calories`)}${stat(`${fmt(t.protein)} g`,
-        `of ${fmt(g.protein)} g protein`)}${stat(`${fmt(t.carbs)} g`, `of ${fmt(g.carbs)} g carbs`)}${stat(`${fmt(t.fat)} g`,
+      <div class="stats">${stat(fmt(t.kcal), `of ${fmt(g.kcal)} calories`)}${stat(`${fmt1(t.protein)} g`,
+        `of ${fmt(g.protein)} g protein`)}${stat(`${fmt1(t.carbs)} g`, `of ${fmt(g.carbs)} g carbs`)}${stat(`${fmt1(t.fat)} g`,
         `of ${fmt(g.fat)} g fat`)}</div>
       <h3>Where calories came from</h3><div class="split" role="img" aria-label="Protein ${Math.round(p / tot * 100)}%, ` +
         `carbs ${Math.round(c / tot * 100)}%, fat ${Math.round(f / tot * 100)}%"><span style="width:${p / tot * 100}%;background:var(--beet)">` +
@@ -2478,7 +2493,7 @@ function historyView(){
       }
       const t = dayTotals(k);
       html += `<button type="button" class="dayrow" data-act="openDay" data-v="${k}" id="dy-${k}"><span class="dd">${esc(dateLabel(k))}</span><span class="num">${fmt(t.kcal)} cal</span>
-        <span class="sub num">Protein ${fmt(t.protein)} g · Carbs ${fmt(t.carbs)} g · Fat ${fmt(t.fat)} g · ` +
+        <span class="sub num">Protein ${fmt1(t.protein)} g · Carbs ${fmt1(t.carbs)} g · Fat ${fmt1(t.fat)} g · ` +
           `Water ${waterText(t.water)}${t.alc ? ` · ${plural(t.alc, 'alcoholic drink')}` : ''}</span></button>`;
     }
     list = `<section class="days" aria-label="Days">${html}</section>${keys.length > S.histShown ? `<button type="button" class="btn" data-act="moreHist" id="moreHist">Show more days</button>` : ''}`;
@@ -2506,7 +2521,7 @@ function searchResults(q){
     const x = sumItems(e.items);
     return `<button type="button" class="dayrow" data-act="openFound" data-v="${k}" data-id="${esc(e.id)}" id="f-${esc(e.id)}">` +
       `<span class="dd">${esc(e.title)}</span><span class="num">${fmt(x.kcal)} cal</span><span class="sub ` +
-      `num">${esc(dateLabel(k))}, ${timeLabel(e.t)} · P ${fmt(x.protein)} · C ${fmt(x.carbs)} · F ${fmt(x.fat)}</span></button>`;
+      `num">${esc(dateLabel(k))}, ${timeLabel(e.t)} · P ${fmt1(x.protein)} · C ${fmt1(x.carbs)} · F ${fmt1(x.fat)}</span></button>`;
   }).join('')}</div>
     <p class="note" style="padding:6px 2px">${plural(hits.length, 'match', 'matches')}${hits.length >= 80 ? ', showing the newest 80' : ''}. Tap one to open it.</p>`;
 }
@@ -2583,7 +2598,7 @@ function settingsView(){
     ${Object.keys(S.foods).length ? `<p class="note">When you edit an item's numbers, Fuel Log remembers them and uses them the next time that ` +
       `food shows up.</p><div class="slist">${Object.entries(S.foods).sort((a, b) => (b[1].updated || 0) - (a[1].updated || 0)).map(([k, f]) =>
       `<div class="srow"><span class="grow"><b>${esc(f.name)}</b> <span class="muted num">${esc(f.portion ||
-      '')} · ${fmt(f.kcal)} cal · P ${fmt(f.protein)}</span></span><button type="button" class="ghost sm danger" data-act="dropFood" ` +
+      '')} · ${fmt(f.kcal)} cal · P ${fmt1(f.protein)}</span></span><button type="button" class="ghost sm danger" data-act="dropFood" ` +
       `data-k="${esc(k)}" id="df-${esc(k.replace(/ /g, '-'))}">${S.confirmDrop === 'food:' + k ? 'Tap to forget' :
       'Forget'}</button></div>`).join('')}</div>`
       : `<p>Edit an item's numbers once, and Fuel Log uses your numbers the next time that food shows up.</p>`}
@@ -3232,7 +3247,7 @@ function coachResult(R){
     const v = R.resMode !== 'fit' ? 'yes' : ['yes', 'adjust'].includes(res.verdict) ? res.verdict : 'no'; // a class name: only known values
     const label = R.resMode === 'fit' ? (v === 'yes' ? 'Fits' : v === 'adjust' ? 'Fits with a change' : 'Over your targets') : 'Eat about this much';
     return `<div class="verdict ${v}" id="coachVerdict"><b>${label}</b><span><b style="font:inherit;color:inherit">${esc(res.headline)}</b></span><span>${esc(res.advice)}</span>
-      <span class="note num">${esc(res.title)}: ${fmt(t.kcal)} cal · P ${fmt(t.protein)} · C ${fmt(t.carbs)} · F ${fmt(t.fat)}${!same(m, 1) ?
+      <span class="note num">${esc(res.title)}: ${fmt(t.kcal)} cal · P ${fmt1(t.protein)} · C ${fmt1(t.carbs)} · F ${fmt1(t.fat)}${!same(m, 1) ?
         ` · suggested: ${esc(res.portion || multLabel(m))} (${fmt(t.kcal * m)} cal)` : ''}</span></div>
       <div class="row2">${!same(m, 1) ? `<button type="button" class="primary" data-act="coachLog" data-v="suggested" id="coachLogS">` +
         `Log ${esc(res.portion ? 'that amount' : multLabel(m))}</button>` : ''}<button type="button" class="btn" data-act="coachLog" data-v="all" ` +
@@ -3240,8 +3255,8 @@ function coachResult(R){
   }
   if (R.resMode === 'menu'){
     return `<div class="items" id="menuPicks">${res.picks.map((p, i) => `<div class="pick"><div class="ph"><b>${i + 1}. ${esc(p.name)}</b>` +
-      `<span class="ikcal num">${fmt(p.kcal)}</span></div><span class="nums num">${esc(p.portion)} · P ${fmt(p.protein)} · C ${fmt(p.carbs)} · ` +
-      `F ${fmt(p.fat)}</span><span>${esc(p.why)}</span>${p.swaps.length ? `<span class="note">Ask for: ${p.swaps.map(esc).join('; ')}</span>` :
+      `<span class="ikcal num">${fmt(p.kcal)}</span></div><span class="nums num">${esc(p.portion)} · P ${fmt1(p.protein)} · C ${fmt1(p.carbs)} · ` +
+      `F ${fmt1(p.fat)}</span><span>${esc(p.why)}</span>${p.swaps.length ? `<span class="note">Ask for: ${p.swaps.map(esc).join('; ')}</span>` :
       ''}<button type="button" class="btn sm" data-act="coachPick" data-i="${i}" id="pick-${i}" style="align-self:flex-start">Log this</button>` +
       `</div>`).join('')}</div>
       ${res.skip.length ? `<h3 style="font:900 14px/1.2 var(--display);text-transform:uppercase;letter-spacing:.05em">Maybe skip</h3>` +
@@ -3250,7 +3265,7 @@ function coachResult(R){
   }
   return `<div class="items" id="snackIdeas">${res.ideas.map((p, i) => `<div class="pick"><div class="ph"><b>${esc(p.name)}${p.mine ?
     '<span class="mine">your foods</span>' : ''}</b><span class="ikcal num">${fmt(p.kcal)}</span></div><span class="nums num">${esc(p.portion)} · ` +
-    `P ${fmt(p.protein)} · C ${fmt(p.carbs)} · F ${fmt(p.fat)}</span>${p.why ? `<span>${esc(p.why)}</span>` :
+    `P ${fmt1(p.protein)} · C ${fmt1(p.carbs)} · F ${fmt1(p.fat)}</span>${p.why ? `<span>${esc(p.why)}</span>` :
     ''}<button type="button" class="btn sm" data-act="coachSnack" data-i="${i}" id="snack-${i}" style="align-self:flex-start">Log this</button>` +
     `</div>`).join('')}</div>`;
 }
@@ -3599,7 +3614,7 @@ async function restoreText(text){
   if (!o || typeof o !== 'object' || !Array.isArray(o.days)){ toast("That doesn't look like a Fuel Log backup."); return false; }
   // group by day first: entries from a day that isn't a real date go to the day of their time (else today)
   const groups = new Map(), grp = k => { if (!groups.has(k)) groups.set(k, { entries: [], train: undefined }); return groups.get(k); };
-  let bad = 0; // entries (or whole days) that couldn't be read at all
+  let bad = 0; // days or entries that couldn't be read at all
   for (const d of o.days){
     if (!d || typeof d !== 'object' || !Array.isArray(d.entries)){ bad++; continue; }
     const good = isKey(d.date);
@@ -3674,7 +3689,7 @@ async function restoreText(text){
     : key ? 'Added your API key. Your log was already here.'
     : over ? 'Your log was already here.'
     : 'Nothing new to add. This phone already has all of it.';
-  const unread = [bad && plural(bad, 'entry', 'entries'), badSaved && plural(badSaved, 'one-tap meal'), badFoods && plural(badFoods, 'remembered food')].filter(Boolean);
+  const unread = [bad && plural(bad, 'day or entry', 'days or entries'), badSaved && plural(badSaved, 'one-tap meal'), badFoods && plural(badFoods, 'remembered food')].filter(Boolean);
   toast(msg + (over ? ` ${plural(over, 'one-tap meal')} not added (limit 60).` : '') +
     (unread.length ? ` ${unread.length > 1 ? unread.slice(0, -1).join(', ') + ' and ' + unread[unread.length - 1] : unread[0]} couldn't be read.` : ''));
   render(); processQueue();
