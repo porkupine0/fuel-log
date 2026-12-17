@@ -258,17 +258,14 @@ async function mockClaude(page, getReply){
       ok(JSON.stringify(w.r1.e.items) === JSON.stringify(e('r1').items) && w.r1.e.title === 'T r1', 'repaired entries keep their title and items');
       await K.noInvalid('after repair');
 
-      console.log('Save failures warn every time, at most once per 10 seconds (#12)');
+      console.log('Save failures warn every time: an "Added" toast never has the last word (#12)');
       await page.evaluate(() => { IDBObjectStore.prototype.put = function(){ throw new DOMException('Quota exceeded', 'QuotaExceededError'); }; });
       await page.click('[data-act="water"]');
       ok(await K.toastHas(/Couldn't save/), 'first failed save: "Couldn\'t save on this phone"');
       await page.clock.fastForward('00:04');
       await page.click('[data-act="water"]');
-      await page.waitForTimeout(400);
-      ok(!/Couldn't save/.test(await page.textContent('#toast')), 'a second failure 4 s later: no repeat toast yet (rate-limited)');
-      await page.clock.fastForward('00:11');
-      await page.click('[data-act="water"]');
-      ok(await K.toastHas(/Couldn't save/), 'another failure 15 s after the first: warns again');
+      ok(await K.toastHas(/Couldn't save/), 'a second failure 4 s later: the warning comes back in place of "Added Water"');
+      ok(await page.isVisible('#unsaved'), 'and the Not saved banner is up');
       ok(K.errors.length === 0, 'no page errors' + (K.errors.length ? ': ' + K.errors.join(' | ') : ''));
       await ctx.close();
     }

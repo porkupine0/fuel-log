@@ -54,3 +54,7 @@ Tests that need the app's own functions use `tests/_hook.js`: `hook('Object.assi
 - `tests/night8.js`: between midnight and 4 AM a Supper Board meal sent for today offers Today and Yesterday (Yesterday chosen, at dinner's usual time),
   and 4:00 AM exactly is daytime; a label put on yesterday says so; a late quick snap's toast has Today and Undo; in a sheet, Copy to today and Add it
   again over a limit speak in the sheet's live region, tied to the button, instead of a toast (One tap off a sheet still asks by toast).
+- `tests/night9.js`: a failed save is never left looking done (the warning comes back after an "Added" toast, a Not saved banner on every tab
+  until Try again stores it, a storage open with no answer fails after 10 s); a repeat sheet error on the focused field is spoken; editing an entry
+  without touching its day or time keeps both (after a flight west, on a fall-back night); a Supper Board paste with a byte-order mark; flags kept
+  whole without Intl.Segmenter; a page whose script never starts says so after 12 s.

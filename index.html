@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-yPDPYI0toRWrGl05/8Us0zG54YoVWr2v6mSplo97Gl8=' https://www.gstatic.com https://apis.google.com;
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-CyO1bZHuKYbboYHgOoh/GMvsy1qed67fAXlfI/bsf48=' https://www.gstatic.com https://apis.google.com;
   connect-src 'self' https://api.anthropic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;
   img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src https://meal-planning-a2cb7.firebaseapp.com;
   worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
@@ -78,6 +78,7 @@ a{color:var(--beet);overflow-wrap:anywhere}
 .vh{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;opacity:0}
 .muted{color:var(--muted)}
 .note{font-size:.7647rem;color:var(--muted)}
+.boot-slow{visibility:hidden;animation:bootslow 0s 12s forwards}@keyframes bootslow{to{visibility:visible}}
 .pad-a{padding:.5em .125em}
 .pad-b{padding:.375em .125em}
 .mt-sm{margin-top:.375em}
@@ -512,7 +513,8 @@ body.locked .sh-panel{max-height:min(92%,calc(100% - max(5.5rem, var(--toast-h,0
       <button type="button" id="tab-settings" data-tab="settings">Settings</button>
     </nav>
   </header>
-  <main id="view"><p class="note">Opening your log…</p></main>
+  <main id="view"><p class="note">Opening your log…</p><p class="boot-slow" id="bootSlow">Fuel Log is taking too long to start. Your log is
+    still stored on this phone. <a href="">Reload Fuel Log</a>. If it still doesn't open, update your browser (on iPhone, update iOS), then try again.</p></main>
 </div>
 <div id="sheet" class="sheet" hidden><div class="sh-panel" id="sheet-panel" role="dialog" aria-modal="true" aria-labelledby="sheet-title">
   <div id="sheet-live" class="vh" role="alert" aria-atomic="true"></div></div></div>
@@ -566,6 +568,9 @@ function cutText(v, n){
   if (SEG){ for (const g of SEG.segment(s.slice(0, n + 32))){ if (g.index + g.segment.length > n) break; end = g.index + g.segment.length; } return s.slice(0, end); }
   end = n;
   while (end > 0 && (JOINS.test(s.slice(end)) || s.charCodeAt(end - 1) === 0x200D)) end--;
+  let ri = 0; // a flag is two regional indicators (4 units): an odd count of them before the cut means it splits one
+  while (end - 2 * (ri + 1) >= 0 && /^[\u{1F1E6}-\u{1F1FF}]$/u.test(s.slice(end - 2 * (ri + 1), end - 2 * ri))) ri++;
+  if (ri % 2 && /^[\u{1F1E6}-\u{1F1FF}]/u.test(s.slice(end))) end -= 2;
   return s.slice(0, end);
 }
 // Full-width forms (１，５ ｍｌ) and other scripts' digits (١٫٥, १५) read as plain ASCII
@@ -867,15 +872,24 @@ let lastSave = Promise.resolve(true), toastT = null, lastFocus = null, readCtl =
 // ===================================================================
 // readOnly: the log couldn't be read at startup, so nothing may be written (an empty or half-read log would overwrite the stored one)
 let dbp = null, readOnly = false, privateLikely = false;
+// an open that never answers (a WebKit bug) fails after OPEN_MS, so a save can't wait forever and look done; a late answer is closed
+const OPEN_MS = 10000;
 function idb(){
   if (dbp) return dbp;
   const p = dbp = new Promise((res, rej) => {
-    let r;
+    let r, done = false;
     try { r = indexedDB.open('fuel-log', 1); } catch (e){ privateLikely = true; rej(e); return; }
+    const to = setTimeout(() => { done = true; rej(Object.assign(new Error('The log took too long to open'), { name: 'TimeoutError' })); }, OPEN_MS);
     r.onupgradeneeded = () => { const d = r.result; for (const s of ['days', 'kv', 'queue']) if (!d.objectStoreNames.contains(s)) d.createObjectStore(s); };
     // a connection the browser drops (WebKit: "Connection to Indexed Database server lost") is opened afresh next time
-    r.onsuccess = () => { r.result.onclose = () => { if (dbp === p) dbp = null; }; res(r.result); };
-    r.onerror = () => { if (r.error && /InvalidStateError|SecurityError/.test(r.error.name)) privateLikely = true; rej(r.error); };
+    r.onsuccess = () => {
+      clearTimeout(to); if (done){ try { r.result.close(); } catch (e){} return; }
+      done = true; r.result.onclose = () => { if (dbp === p) dbp = null; }; res(r.result);
+    };
+    r.onerror = () => {
+      clearTimeout(to); if (done) return; done = true;
+      if (r.error && /InvalidStateError|SecurityError/.test(r.error.name)) privateLikely = true; rej(r.error);
+    };
   });
   p.catch(() => { if (dbp === p) dbp = null; });
   return p;
@@ -904,14 +918,42 @@ async function idbAll(store){
     const out = [], t = d.transaction(store); t.onabort = () => rej(t.error || new Error('read aborted'));
     const r = t.objectStore(store).openCursor(); r.onsuccess = () => { const c = r.result; if (c){ out.push([c.key, c.value]); c.continue(); } else res(out); }; r.onerror = () => rej(r.error); });
 }
-// every failed save warns, but at most once every 10 seconds
-let failToastAt = -Infinity;
+// Every failed save warns: the toast says so (once for a burst of failures, and again after any other toast, such as "Added…", took its
+// place), and the Not saved banner stays on every tab until a save of those changes works. unsaved holds the days and saved values that
+// may hold changes the phone didn't store (a day is checked against what was last stored; a value, kv key → the value last tried; a queued
+// photo or description, its id while it is still waiting here).
+const unsaved = { days: new Set(), kv: new Map(), q: new Set() }, kvTry = new Map();
 const RO_MSG = "Your log didn't open, so nothing was saved. Close Fuel Log completely and reopen it.";
+const FAIL_MSG = "Couldn't save on this phone. Check that the browser isn't in private mode, and that the phone has free space.";
 const failSave = () => {
   S.storeOK = false;
-  const n = Date.now(); if (n >= failToastAt && n - failToastAt < 10000) return;
-  failToastAt = n; if (readOnly){ toast(RO_MSG); return; } toast("Couldn't save on this phone. Check that the browser isn't in private mode, and that the phone has free space.");
+  const el = $('#toast'), msg = readOnly ? RO_MSG : FAIL_MSG;
+  if (!(el && !el.hidden && el.textContent === msg)) toast(msg);
+  render();
 };
+const dayDirty = d => {
+  const b = dayBase.get(d) || daySnap(null), n = daySnap(S.days.get(d));
+  return b.train !== n.train || b.ids.size !== n.ids.size || [...n.ids].some(([k, v]) => b.ids.get(k) !== v);
+};
+function unsavedCount(){
+  for (const d of unsaved.days) if (!dayDirty(d)) unsaved.days.delete(d);
+  for (const id of unsaved.q) if (!S.queue.some(q => q.id === id)) unsaved.q.delete(id);
+  return unsaved.days.size + unsaved.kv.size + unsaved.q.size;
+}
+function unsavedView(){
+  if (readOnly || !unsavedCount()) return '';
+  return `<div class="banner warn" id="unsaved"><b>Not saved on this phone</b><span>Your latest changes are only on this screen: the phone ` +
+    `wouldn't store them, so they'd be gone if Fuel Log closed. Free up some space (or turn off private browsing), then tap Try again. A backup ` +
+    `saves a copy of everything now.</span><div class="row"><button type="button" class="primary sm" data-act="retrySave" id="retrySave">Try again</button>` +
+    `<button type="button" class="btn sm" data-act="backup" id="unsavedBackup">Save a backup</button></div></div>`;
+}
+async function retrySave(){
+  const days = [...unsaved.days], kv = [...unsaved.kv], qs = S.queue.filter(q => unsaved.q.has(q.id));
+  const r = await Promise.all([saveDays(days), ...kv.map(([k, v]) => saveKV(k, v)), ...qs.map(q => putQ(q).catch(() => { failSave(); return false; }))]);
+  render();
+  if (r.every(Boolean)) toast('Saved');
+}
+addEventListener('beforeunload', ev => { if (!readOnly && unsavedCount()){ ev.preventDefault(); ev.returnValue = ''; } });
 // Several copies of Fuel Log can be open at once (two tabs, a Home Screen app and the browser). So a save never writes what this copy
 // happens to hold: it works out what this copy changed since it last read or saved (entries by id, values by key or id) and applies
 // just that to a fresh read of the stored value, in one transaction. An entry another copy added stays; one it deleted stays deleted.
@@ -985,7 +1027,7 @@ function saveDays(dates){
     const other = rs.filter(r => r.other).map(r => r.date);
     if (other.length) markStale('days', other);
     return true;
-  }, () => { jobs.forEach(unsaveDay); failSave(); return false; });
+  }, () => { jobs.forEach(j => { unsaveDay(j); unsaved.days.add(j.date); }); failSave(); return false; });
 }
 const saveDay = date => saveDays([date]);
 function unsaveDay(j){
@@ -1019,12 +1061,16 @@ function kvMerge(k, base, mine, stored){
 // resolves to whether it was stored
 function saveKV(k, v){
   if (k === 'settings') noteTargets(v);
-  const base = kvBase.get(k), mine = v === undefined ? undefined : clone(v);
-  kvBase.set(k, mine);
+  const base = kvBase.get(k), mine = v === undefined ? undefined : clone(v), n = (kvTry.get(k) || 0) + 1;
+  kvBase.set(k, mine); kvTry.set(k, n);
   const p = wrote(idbTx('kv', (s, on) => { const r = { other: false };
     on(s.get(k), v => { const out = kvMerge(k, base, mine, v); s.put(out, k); r.other = J(out) !== J(mine); });
     return r; }));
-  return p.then(r => { post('kv', k); if (r.other) markStale('kv', [k]); return true; }, () => { if (kvBase.get(k) === mine) kvBase.set(k, base); failSave(); return false; });
+  return p.then(r => { post('kv', k); if (r.other) markStale('kv', [k]); if (kvTry.get(k) === n) unsaved.kv.delete(k); return true; }, () => {
+    if (kvBase.get(k) === mine) kvBase.set(k, base);
+    if (kvTry.get(k) === n) unsaved.kv.set(k, mine);
+    failSave(); return false;
+  });
 }
 async function delKV(k){ kvBase.delete(k); try { await wrote(idbDel('kv', k)); post('kv', k); } catch (e){} }
 const saveSettings = () => { S.meta.settingsSaved = true; return Promise.all([saveKV('settings', S.settings), saveKV('meta', S.meta)]).then(r => r.every(Boolean)); };
@@ -1794,7 +1840,8 @@ function toJpeg(file, max = 1568){
 const qHere = new Set(), qGone = new Set();
 async function putQ(q){
   qGone.delete(q.id); qHere.add(q.id);
-  await wrote(idbPut('queue', q.id, q)); qHere.delete(q.id); post('queue', q.id); return true;
+  try { await wrote(idbPut('queue', q.id, q)); } catch (e){ unsaved.q.add(q.id); throw e; }
+  qHere.delete(q.id); unsaved.q.delete(q.id); post('queue', q.id); return true;
 }
 async function enqueue(q){ S.queue.push(q); try { return await putQ(q); } catch (e){ failSave(); return false; } }
 async function dequeue(id){ S.queue = S.queue.filter(q => q.id !== id); qGone.add(id); try { await wrote(idbDel('queue', id)); post('queue', id); } catch (e){} }
@@ -2153,7 +2200,7 @@ function render(){
   const v = $('#view'), a = document.activeElement;
   if (a && v.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')){ S.viewStale = true; return; }
   // a view that throws (bad data, a bug) shows a plain screen that can still save a backup, instead of leaving the page stuck
-  try { v.innerHTML = S.readOnly ? readOnlyView() : S.tab === 'stats' ? statsView() : S.tab === 'history' ? historyView() : S.tab === 'settings' ? settingsView() : todayView(); }
+  try { v.innerHTML = S.readOnly ? readOnlyView() : unsavedView() + (S.tab === 'stats' ? statsView() : S.tab === 'history' ? historyView() : S.tab === 'settings' ? settingsView() : todayView()); }
   catch (e){ console.error('Fuel Log: this screen failed to show', e); v.innerHTML = fallbackView(e); }
   S.viewStale = false;
   scrollHints();
@@ -2913,7 +2960,7 @@ function wireErrors(){
     first = first || f;
   });
   const msg = errs.map(p => p.textContent.trim()).join(' ');
-  const moves = !!(failed && first);
+  const moves = !!(failed && first && first !== document.activeElement); // already there (the same failure again): focus can't move, so speak it
   if (moves) announce('');
   else if (failed || msg !== errSig) announce(msg);
   errSig = msg;
@@ -3173,7 +3220,8 @@ function saveEdit(){
   const foodsBack = foodsSnapshot(d.items), learned = learnFrom(d.items);
   const type = typeOf(items), title = (d.title || '').trim() || items[0].name;
   // a cleared Day or Time (the iOS picker's Clear) keeps what the entry had
-  const day = isKey(R.date) ? R.date : isKey(R.date0) ? R.date0 : isKey(S.date) ? S.date : todayKey(), date = day > todayKey() ? todayKey() : day;
+  const day = isKey(R.date) ? R.date : isKey(R.date0) ? R.date0 : isKey(S.date) ? S.date : todayKey();
+  let date = day > todayKey() ? todayKey() : day;
   const tm = /^\d{1,2}:\d{2}/.test(R.time || '') ? R.time : /^\d{1,2}:\d{2}/.test(R.time0 || '') ? R.time0 : '12:00';
   const [hh, mm] = tm.split(':').map(Number), when = parseKey(date); when.setHours(hh || 0, mm || 0, 0, 0);
   if (when.getTime() > Date.now()) when.setTime(Date.now());
@@ -3206,6 +3254,10 @@ function saveEdit(){
     return;
   }
   const f = findEntry(R.entryId); if (!f) { closeSheet(); return; }
+  // day and time left as they were: the entry keeps its own time and day (after a flight west its day can be "tomorrow" here; on a
+  // fall-back night 1:30 is two times), so changing a number never moves it
+  const kept = (!isKey(R.date) || R.date === R.date0) && (!/^\d{1,2}:\d{2}/.test(R.time || '') || R.time === R.time0) && goodT(f.e.t);
+  if (kept){ date = f.date; when.setTime(f.e.t); }
   const e = { ...f.e, t: when.getTime(), type, title, desc: d.desc, caption: (d.caption || '').trim(), items, reviewed: true, exact: !!d.exact, note: d.note, confidence: d.confidence };
   if (type === 'meal') e.meal = d.meal; else delete e.meal;
   const prev = f.e, from = f.date;
@@ -3963,7 +4015,7 @@ function toastArm(ms){
 // anything that finds payloads calls queueSupperBoard(payloads, source); the review sheet does the rest.
 // Hooks for the inbox stage: onSupperBoardSaved(id, source), onSupperBoardDiscarded(id, source), onSupperBoardDuplicate(id, source).
 // ===================================================================
-const SB_MARK = /^[ \t]*SBFL1:(\{.*\})\s*$/gm;
+const SB_MARK = /^[ \t\u00A0\uFEFF\u200B]*SBFL1:(\{.*\})\s*$/gm; // a paste can start with a byte-order mark or a no-break space
 const sbFind = text => [...String(text == null ? '' : text).matchAll(SB_MARK)].map(m => m[1]);
 function sbFrac(n){
   const w = Math.floor(n + 1e-9), f = n - w, F = [[0.125, '⅛'], [0.25, '¼'], [1 / 3, '⅓'], [0.5, '½'], [2 / 3, '⅔'], [0.75, '¾']];
@@ -4706,6 +4758,7 @@ document.addEventListener('click', ev => {
     case 'moveDone': S.meta.moveDone = true; saveMeta(); render(); break;
     case 'goKey': setTab('settings'); setTimeout(() => { const k = $('#apikey'); if (k){ k.scrollIntoView({ block: 'center' }); k.focus(); } }, 50); break;
     case 'snoozeBackup': S.meta.snooze = Date.now() + 3 * 864e5; saveMeta(); render(); break;
+    case 'retrySave': retrySave(); break;
     case 'calOfferAdd': openCalendarFile(S.calOffer); S.calOffer = null; render(); break;
     case 'calOfferClose': S.calOffer = null; render(); break;
 
