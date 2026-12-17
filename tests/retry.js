@@ -2,6 +2,7 @@
 // saved page on a 404/500, and the "New version" bar appears only on a signal and reloads only when tapped. Claude is mocked.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/retry.js
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const vm = require('vm');
 const fs = require('fs');
@@ -73,8 +74,7 @@ async function swPage(netRes, cached){
       const fake = new EventTarget(); fake.controller = {}; fake.getRegistration = () => Promise.resolve(undefined); fake.register = () => Promise.resolve({});
       try { Object.defineProperty(navigator, 'serviceWorker', { value: fake, configurable: true }); } catch (e){}
     });
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, processQueue });\n' + src.slice(at);
+    const hooked = hook('Object.assign(window, { S, processQueue });\n');
     await page.route('**/index.html', route => route.fulfill({ status: 200, contentType: 'text/html', body: hooked }));
     let mode = 'ok', calls = 0, reply = null;
     await page.route('https://api.anthropic.com/**', route => {

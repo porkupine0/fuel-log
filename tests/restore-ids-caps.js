@@ -3,6 +3,7 @@
 // editor says its number boxes are per 1× and shows what is logged, and a Supper Board entry's portion text names the protein add-on.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/restore-ids-caps.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -39,8 +40,8 @@ const dbEntries = pg => pg.evaluate(() => new Promise(res => {
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, render, restoreText, helperCalc, amountIn, tinyMl, findEntry, saveSettings, normItem });\n' + src.slice(at);
+    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const hooked = hook('Object.assign(window, { S, render, restoreText, helperCalc, amountIn, tinyMl, findEntry, saveSettings, normItem });\n');
     const errors = [];
     const open = async (opts = {}) => {
       const ctx = await browser.newContext({ viewport: { width: opts.width || 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });

@@ -2,6 +2,7 @@
 // must never run or add markup, in any view or sheet, and nothing may break. Claude is mocked.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/xss.js
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -47,8 +48,8 @@ const ADVICE_REPLY = { ...MEAL_REPLY, verdict: pi('verdict'), headline: pi('head
   try {
     for (let i = 0; i < 50; i++){ try { if ((await fetch(URL0)).ok) break; } catch (e){} await new Promise(r => setTimeout(r, 100)); }
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), end = src.lastIndexOf('})();');
-    const hooked = src.slice(0, end) + 'Object.assign(window, { S, render, renderSheet, restoreText, saveKV, saveDay });\n' + src.slice(end);
+    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const hooked = hook('Object.assign(window, { S, render, renderSheet, restoreText, saveKV, saveDay });\n');
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
     const page = await ctx.newPage(), errors = [];
     page.on('pageerror', e => errors.push(String(e).split('\n')[0]));

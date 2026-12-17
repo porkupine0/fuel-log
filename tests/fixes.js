@@ -2,6 +2,7 @@
 // long names cut at a word, standard-food sodium, "I ate half" with saved numbers, retry backoff, and the bundled fonts.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/fixes.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -35,8 +36,7 @@ const meal = (title, items) => ({ title, description: 'x', confidence: 'medium',
       const real = window.setTimeout.bind(window); window.__timers = [];
       window.setTimeout = (fn, ms, ...a) => { if (ms >= 45000){ window.__timers.push({ fn, ms }); return -1; } return real(fn, ms, ...a); };
     });
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, parseAmountU, cleanItem, clip, STD_FOODS, DRINKS, processQueue });\n' + src.slice(at);
+    const hooked = hook('Object.assign(window, { S, parseAmountU, cleanItem, clip, STD_FOODS, DRINKS, processQueue });\n');
     await page.route('**/index.html', route => route.fulfill({ status: 200, contentType: 'text/html', body: hooked }));
     let reply = null, status = 200;
     await page.route('https://api.anthropic.com/**', route => {

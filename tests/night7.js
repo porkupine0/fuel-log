@@ -4,6 +4,7 @@
 // before it has re-read the log (it comes to the front, or comes online, with a sheet open or just before its re-read).
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/night7.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -61,8 +62,7 @@ async function waitForServer(){
     ok(!errors.length, 'no page errors' + (errors.length ? ': ' + errors.join(' | ') : ''));
     await ctx.close();
 
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, queueRead });\n' + src.slice(at);
+    const hooked = hook('Object.assign(window, { S, queueRead });\n');
     const reply = { title: 'Banana', description: '', confidence: 'high', note: '', items: [{ name: 'Banana', portion: '1 medium', kind: 'food', drink_type: 'none',
       ml: 0, alcohol: false, std_drinks: 0, caffeine_mg: 0, kcal: 105, protein: 1.3, carbs: 27, fat: 0.4, fiber: 3, sugar: 14, sodium_mg: 1 }] };
     const okBody = JSON.stringify({ id: 'm', type: 'message', role: 'assistant', model: 'x', stop_reason: 'end_turn', stop_sequence: null,

@@ -4,6 +4,7 @@
 // the water reminder's "every N hours" and a caffeine limit of 0 refused with a message.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/amounts-confirm.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -41,9 +42,8 @@ const kvPut = (pg, o) => pg.evaluate(o => new Promise(res => { const r = indexed
     await waitForServer();
     browser = await chromium.launch();
     // the app keeps everything inside one closure: serve a copy that exposes a few names and counts Add to Calendar instead of opening it
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'openCalendarFile = () => { window.__cal = (window.__cal || 0) + 1; };\n' +
-      'Object.assign(window, { S, render, makeEntry, addEntry, openExistingEdit, todayKey, sbReview, sumItems, entriesOf });\n' + src.slice(at);
+    const hooked = hook('openCalendarFile = () => { window.__cal = (window.__cal || 0) + 1; };\n' +
+      'Object.assign(window, { S, render, makeEntry, addEntry, openExistingEdit, todayKey, sbReview, sumItems, entriesOf });\n');
     const errors = [];
     const open = async (opts = {}) => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });

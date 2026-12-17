@@ -3,6 +3,7 @@
 // one comma rule in every amount ("1,5" is 1.5, "1,000" and "1 000" are 1000), full-width digits read as numbers.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/text-any-language.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -28,8 +29,7 @@ const HOOK = 'Object.assign(window, { __t: { S, cleanMeal, sbName, amountIn, num
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + HOOK + src.slice(at);
+    const hooked = hook(HOOK);
     const open = async (noSeg) => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block' });
       if (noSeg) await ctx.addInitScript(() => { Object.defineProperty(Intl, 'Segmenter', { value: undefined, configurable: true }); });

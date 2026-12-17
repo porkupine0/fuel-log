@@ -3,6 +3,7 @@
 // re-render says nothing again. The 200% text check at the end: the add buttons' icons grow with the text.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/announce.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -29,8 +30,7 @@ const sbText = p => `Supper Board → Fuel Log: ${p.servingsEaten} servings of $
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, render, openSheet, renderSheet });\n' + src.slice(at);
+    const hooked = hook('Object.assign(window, { S, render, openSheet, renderSheet });\n');
     const errors = [];
     const open = async (opts = {}) => {
       const ctx = await browser.newContext({ viewport: { width: opts.width || 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });

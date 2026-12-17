@@ -3,6 +3,7 @@
 // restore finishes writing before it says so. Claude is mocked (nothing leaves the test).
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/tabs.js
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -31,12 +32,8 @@ const keyOf = d => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate(
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    if (at < 0) throw new Error('could not find the end of the app script');
-    const hooked = src.slice(0, at) +
-      'Object.assign(window, { S, render, restoreText, saveKV, saveSettings, addEntry, makeEntry, removeEntry, putEntry, findEntry, sbMark, clone, ' +
-      'queueRead, processQueue });\n' +
-      src.slice(at);
+    const hooked = hook('Object.assign(window, { S, render, restoreText, saveKV, saveSettings, addEntry, makeEntry, removeEntry, putEntry, findEntry, sbMark, clone, ' +
+      'queueRead, processQueue });\n');
 
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
     const errors = [];

@@ -1,11 +1,15 @@
 // Content-Security-Policy: the meta policy is first in <head>, tight, and names every host the code loads from; every flow runs
 // with no violation (Claude reads, photos, the Firebase inbox, CSV and backup downloads, fonts, the service worker); and a deliberate
 // violation is caught: the app logs it and shows a toast once per directive, and tests/_cspguard.js (which fails any test file on a
-// violation) collects it. Claude and Firebase are mocked (nothing leaves the test).
+// violation) collects it. The page's one inline script is allowed by its sha256 hash, not 'unsafe-inline': tools/csp-hash.js --check passes on
+// index.html and fails on a copy whose script changed, and the browser refuses a script whose hash is stale. Claude and Firebase are mocked.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/csp.js
 const { chromium } = require('playwright');
 const guard = require('./_cspguard');
-const { spawn } = require('child_process');
+const { spawn, spawnSync } = require('child_process');
+const os = require('os');
+const cspHash = require('../tools/csp-hash');
+const { hook } = require('./_hook');
 const path = require('path');
 const fs = require('fs');
 
@@ -59,7 +63,15 @@ function staticChecks(){
   const authDomain = 'https://' + SRC.match(/authDomain: '([^']+)'/)[1];
   const sdk = SRC.match(/const SDK_URL = '([^']+)'/)[1];
   ok(sdk.startsWith('./'), 'the Anthropic SDK is served from the app itself');
-  eq('script-src', ["'self'", "'unsafe-inline'", fbSdk, 'https://apis.google.com']);
+  const scripts = cspHash.inlineScripts(SRC);
+  ok(scripts.length === 1, `one inline script in the page (${scripts.length})`);
+  ok(!P['script-src'].includes("'unsafe-inline'"), "script-src has no 'unsafe-inline'");
+  eq('script-src', ["'self'", cspHash.hashOf(scripts[0]), fbSdk, 'https://apis.google.com']);
+  const markup = SRC.replace(/<script>[\s\S]*?<\/script>/, '');
+  ok(!/<[a-z][^>]*\son[a-z]+\s*=/i.test(markup) && !/javascript:/i.test(markup), 'no inline on…= handler or javascript: URL in the markup');
+  const code = scripts[0];
+  ok(!/\son[a-z]+=\\?["']|\son[a-z]+=[a-z_$]/i.test(code.replace(/\.on[a-z]+ ?=/g, '')), 'no on…= handler attribute in the HTML the script builds');
+  ok(!/\beval\(|new Function\b|set(Timeout|Interval)\(\s*['"`]|javascript:/.test(code), 'no eval, new Function, string timer or javascript: URL in the script');
   eq('connect-src', ["'self'", 'https://api.anthropic.com', 'https://firestore.googleapis.com', 'https://identitytoolkit.googleapis.com',
     'https://securetoken.googleapis.com']);
   eq('frame-src', [authDomain]);
@@ -67,8 +79,38 @@ function staticChecks(){
   return P;
 }
 
+// ------------------------------------------------------------------ tools/csp-hash.js
+function hashTool(){
+  console.log('The hash tool');
+  const tool = path.join(ROOT, 'tools', 'csp-hash.js');
+  const run = (...a) => spawnSync(process.execPath, [tool, ...a], { encoding: 'utf8' });
+  const real = run('--check');
+  ok(real.status === 0, `node tools/csp-hash.js --check passes on index.html${real.status ? ': ' + real.stderr.trim() : ''}`);
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'csp-hash-')), copy = path.join(dir, 'index.html');
+  try {
+    const at = SRC.indexOf('<script>') + 200;
+    const stale = SRC.slice(0, at) + (SRC[at] === ' ' ? '\t' : ' ') + SRC.slice(at + 1);
+    fs.writeFileSync(copy, stale);
+    const bad = run('--check', copy);
+    ok(bad.status === 1 && /stale Content-Security-Policy/.test(bad.stderr) && /node tools\/csp-hash\.js/.test(bad.stderr),
+      'one character changed in the script: --check fails and says what to run');
+    ok(fs.readFileSync(copy, 'utf8') === stale, '--check changes nothing');
+    const fix = run(copy);
+    const fixed = fs.readFileSync(copy, 'utf8');
+    ok(fix.status === 0 && run('--check', copy).status === 0 && fixed.length === stale.length && cspHash.metaHashes(fixed)[0] !== cspHash.metaHashes(SRC)[0],
+      'the tool rewrites only the hash, and the copy then passes');
+    fs.writeFileSync(copy, SRC.replace(/'sha256-[^']+'/, "'unsafe-inline'"));
+    ok(run('--check', copy).status === 1, "--check fails on 'unsafe-inline' in script-src");
+    run(copy);
+    ok(fs.readFileSync(copy, 'utf8') === SRC, "the tool turns 'unsafe-inline' back into the hash");
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+  const hooked = hook('window.__hooked = 1;\n');
+  ok(cspHash.check(hooked).length === 0 && cspHash.metaHashes(hooked)[0] !== cspHash.metaHashes(SRC)[0], 'tests/_hook.js gives a hooked copy its own hash');
+}
+
 (async () => {
   staticChecks();
+  hashTool();
   const server = spawn('python3', ['-m', 'http.server', String(PORT), '--bind', '127.0.0.1', '--directory', ROOT], { stdio: 'ignore' });
   let browser;
   try {
@@ -180,6 +222,20 @@ function staticChecks(){
     ok(caught.length >= 3 && caught.some(t => /img-src/.test(t)) && caught.some(t => /connect-src/.test(t)), `the test guard caught them (${caught.length})`);
     ok(!guard.violations().length, 'and kept them out of the failures, because this page expected them');
     await ctx2.close();
+
+    console.log('A stale hash is refused');
+    const ctx4 = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
+    const p4 = await ctx4.newPage(), refused = guard.expect(p4);
+    const at = SRC.lastIndexOf('})();');
+    await ctx4.route('**/index.html', r => r.fulfill({ status: 200, contentType: 'text/html', body: SRC.slice(0, at) + 'window.__ran = 1;\n' + SRC.slice(at) }));
+    await p4.goto(URL0); await p4.waitForTimeout(800);
+    ok(!await p4.evaluate(() => window.__ran) && await p4.locator('#describe').count() === 0, 'a script that no longer matches the hash does not run');
+    ok(refused.some(t => /script-src/.test(t)), `the browser reports it as a script-src violation (${refused.length})`);
+    const before = refused.length;
+    await ctx4.route('**/index.html', r => r.fulfill({ status: 200, contentType: 'text/html', body: hook('window.__ran = 1;\n') }));
+    await p4.goto(URL0); await p4.waitForSelector('#describe');
+    ok(await p4.evaluate(() => window.__ran) === 1 && refused.length === before, 'the same change with its hash recomputed runs, with no violation');
+    await ctx4.close();
 
     console.log('Service worker registration');
     const ctx3 = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1 });

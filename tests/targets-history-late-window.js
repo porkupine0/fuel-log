@@ -5,6 +5,7 @@
 // Newer backups: a backup with version above 1 warns on file and paste restore, and restores only if the user goes on.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/targets-history-late-window.js     (nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -47,11 +48,9 @@ const hm = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), cut = src.lastIndexOf('})();');
     const names = ['S', 'targetsFor', 'dayTotals', 'aggregate', 'csvDays', 'mergeSettings', 'entryTime', 'lateNight', 'sbPlan', 'backupObject', 'restoreText',
       'isTraining', 'render'];
-    const hooked = src.slice(0, cut) + `Object.assign(window, { __t: { ${names.map(n => `${n}: typeof ${n} === 'undefined' ? null : ${n}`).join(', ')} } });\n` +
-      src.slice(cut);
+    const hooked = hook(`Object.assign(window, { __t: { ${names.map(n => `${n}: typeof ${n} === 'undefined' ? null : ${n}`).join(', ')} } });\n`);
     const errors = [];
     const open = async (time, opts = {}) => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', timezoneId: TZ, locale: 'en-US' });

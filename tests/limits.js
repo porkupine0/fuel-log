@@ -3,6 +3,7 @@
 // editor can't put an entry on Today in the future, and the target helper never suggests under 800 cal.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/limits.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -40,10 +41,9 @@ const sbText = p => `Supper Board → Fuel Log: ${p.servingsEaten} servings of $
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, render, restoreText, helperCalc, helperOut, backupObject, openSheet, normItem, cleanItem, ' +
+    const hooked = hook('Object.assign(window, { S, render, restoreText, helperCalc, helperOut, backupObject, openSheet, normItem, cleanItem, ' +
       'mergeSettings, saveSettings, findEntry, actTable, LIM: typeof LIMITS === "undefined" ? null : LIMITS, ' +
-      'SETN: typeof SET_NUM === "undefined" ? null : SET_NUM, NMAX: typeof NUM_MAX === "undefined" ? null : NUM_MAX });\n' + src.slice(at);
+      'SETN: typeof SET_NUM === "undefined" ? null : SET_NUM, NMAX: typeof NUM_MAX === "undefined" ? null : NUM_MAX });\n');
     const errors = [];
     const open = async (opts = {}) => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });

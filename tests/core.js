@@ -2,6 +2,7 @@
 // the photo, label and describe flows, the offline queue, and the standard-food sodium top-up. Claude is mocked.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/core.js
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 
@@ -37,9 +38,7 @@ const meal = (title, items) => ({ title, description: 'x', confidence: 'medium',
     page.on('console', m => { if (m.type() === 'error' && !/favicon|Failed to load resource/.test(m.text())) errors.push(m.text()); });
     // the app keeps everything inside one closure, so the test serves a copy of the page that also exposes a few names to page.evaluate
     const fs = require('fs');
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    if (at < 0) throw new Error('could not find the end of the app script');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, dayTotals, DRINKS, STD_FOODS, HYD, todayKey, shiftKey, noonOf, newId, periodDays, aggregate });\n' + src.slice(at);
+    const hooked = hook('Object.assign(window, { S, dayTotals, DRINKS, STD_FOODS, HYD, todayKey, shiftKey, noonOf, newId, periodDays, aggregate });\n');
     await page.route('**/index.html', route => route.fulfill({ status: 200, contentType: 'text/html', body: hooked }));
     let reply = null, calls = 0;
     await page.route('https://api.anthropic.com/**', route => {

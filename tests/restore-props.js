@@ -5,6 +5,7 @@
 // are pinned, so the result doesn't depend on when it runs. Claude is mocked (nothing leaves the test).
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/restore-props.js
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -106,8 +107,8 @@ function backup(seed){
   try {
     for (let i = 0; i < 50; i++){ try { if ((await fetch(URL0)).ok) break; } catch (e){} await new Promise(r => setTimeout(r, 100)); }
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), atEnd = src.lastIndexOf('})();');
-    const hooked = src.slice(0, atEnd) + 'Object.assign(window, { S, render, restoreText, saveDay, findEntry, entriesOf, goodT });\n' + src.slice(atEnd);
+    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const hooked = hook('Object.assign(window, { S, render, restoreText, saveDay, findEntry, entriesOf, goodT });\n');
     const newPage = async () => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block', timezoneId: TZ });
       const page = await ctx.newPage(), errors = [];

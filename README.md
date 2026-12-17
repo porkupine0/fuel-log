@@ -259,6 +259,8 @@ One page, no build step:
 
 Changes to `sw.js` or the cached files should bump the cache name in `sw.js` (`fuellog-shell-v5`).
 
+The Content-Security-Policy (the first `<meta>` in `index.html`) allows the page's one inline `<script>` by its sha256 hash, not `'unsafe-inline'`. **Any edit to that script needs `node tools/csp-hash.js` before committing**: it recomputes the hash and rewrites the meta tag. A stale hash makes the browser refuse the whole script, and the live app stays on "Opening your log…". The page can't warn about this itself (the warning would be script too), so `tests/csp.js` is the guard: it runs `node tools/csp-hash.js --check`, which fails on a stale hash or on `'unsafe-inline'` in `script-src`. Don't add inline `on…=` handlers, `javascript:` links, `eval` or a second inline script; use the delegated `data-act` click handler.
+
 Deploy (coordinator session only, after all tests pass) by fast-forwarding `main` and `gh-pages` to the working branch:
 
 ```

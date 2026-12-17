@@ -3,6 +3,7 @@
 // read failed for good (a key that didn't work). Claude is mocked (nothing leaves the test).
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/safety.js
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -44,10 +45,8 @@ const sbText = p => `Supper Board → Fuel Log: 1 serving of ${p.name} (${p.meal
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    if (at < 0) throw new Error('could not find the end of the app script');
     // __stubTx wraps the app's own write transaction, so a test can make one particular save fail
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S });\nwindow.__stubTx = f => { idbTx = f(idbTx); };\n' + src.slice(at);
+    const hooked = hook('Object.assign(window, { S });\nwindow.__stubTx = f => { idbTx = f(idbTx); };\n');
     let api = 'ok';
     const newPage = async () => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });

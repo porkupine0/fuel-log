@@ -3,6 +3,7 @@
 // again; restored numbers are clamped (no negative day totals). Claude is mocked (nothing leaves the test).
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/hardening.js
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -25,8 +26,7 @@ const GOOD = { id: 'g1', title: 'Good oats', type: 'meal', desc: '', exact: fals
   try {
     for (let i = 0; i < 50; i++){ try { if ((await fetch(URL0)).ok) break; } catch (e){} await new Promise(r => setTimeout(r, 100)); }
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, render, restoreText, saveKV, saveDay, dayTotals, sumItems, findEntry });\n' + src.slice(at);
+    const hooked = hook('Object.assign(window, { S, render, restoreText, saveKV, saveDay, dayTotals, sumItems, findEntry });\n');
     const newPage = async () => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
       const page = await ctx.newPage(), errors = [];

@@ -2,6 +2,7 @@
 // format everywhere; the restore toast counts "days or entries"; a read's note ends on a whole sentence.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/night8-display.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -31,8 +32,7 @@ const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     const page = await ctx.newPage();
     const errors = [];
     page.on('pageerror', e => errors.push(String(e)));
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, readMeal, readLabel, restoreText, render });\n' + src.slice(at);
+    const hooked = hook('Object.assign(window, { S, readMeal, readLabel, restoreText, render });\n');
     await page.route('**/index.html', route => route.fulfill({ status: 200, contentType: 'text/html', body: hooked }));
     const calls = [];
     let replies = [];

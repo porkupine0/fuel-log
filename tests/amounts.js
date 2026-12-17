@@ -3,6 +3,7 @@
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/amounts.js
 // Needs Playwright with Chromium and python3 (serves the folder). Exits 1 if anything fails.
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -190,8 +191,7 @@ const dbRead = pg => pg.evaluate(() => new Promise((res, rej) => {
     await section('Units: each kind of box takes its own units and refuses the rest', async () => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });
       await ctx.route(/gstatic\.com\/firebasejs\//, r => r.abort());
-      const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-      const hooked = src.slice(0, at) + 'Object.assign(window, { amountIn, parseAmountU, DRINKS });\n' + src.slice(at);
+      const hooked = hook('Object.assign(window, { amountIn, parseAmountU, DRINKS });\n');
       await ctx.route('**/index.html', route => route.fulfill({ status: 200, contentType: 'text/html', body: hooked }));
       const pg = await ctx.newPage(); pg.on('pageerror', e => errors.push(String(e)));
       await pg.goto(URL); await pg.waitForSelector('#sbPaste');

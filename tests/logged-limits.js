@@ -4,6 +4,7 @@
 // round-trips through backup → restore and reload deep-equal. A "Use N cal" estimate for a typed drink is marked estimated, not exact.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/logged-limits.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -42,9 +43,8 @@ const entry = (id, title, items, extra) => ({ id, t: Date.now() - 3600000, type:
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, render, restoreText, backupObject, openSheet, normItem, saveSettings, eff, ' +
-      'LIM: LIMITS, OL: typeof overLogged === "undefined" ? null : overLogged });\n' + src.slice(at);
+    const hooked = hook('Object.assign(window, { S, render, restoreText, backupObject, openSheet, normItem, saveSettings, eff, ' +
+      'LIM: LIMITS, OL: typeof overLogged === "undefined" ? null : overLogged });\n');
     const errors = [];
     const open = async () => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });

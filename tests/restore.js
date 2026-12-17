@@ -2,6 +2,7 @@
 // Undo on "Remove last" water, and the one-time "Set your targets" banner. Claude is mocked (nothing leaves the test).
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/restore.js
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -35,9 +36,7 @@ const sbText = p => `Supper Board → Fuel Log: 1 serving of ${p.name} (${p.meal
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    if (at < 0) throw new Error('could not find the end of the app script');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, render, restoreText, saveKV, saveMeta });\n' + src.slice(at);
+    const hooked = hook('Object.assign(window, { S, render, restoreText, saveKV, saveMeta });\n');
 
     const newPage = async () => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block' });

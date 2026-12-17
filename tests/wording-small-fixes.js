@@ -4,6 +4,7 @@
 // Stats water goal line follows each day's goal.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/wording-small-fixes.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const path = require('path');
 const fs = require('fs');
@@ -27,9 +28,9 @@ const it = o => ({ name: 'Item', portion: '1', kind: 'food', ml: 0, mult: 1, kca
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { __t: { S, errText, noteText, mealFor, amountIn, setErr, renderSheet, openSheet, ' +
-      'makeEntry, addEntry, render, todayKey, shiftKey, NOTE_MAX } });\n' + src.slice(at);
+    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const hooked = hook('Object.assign(window, { __t: { S, errText, noteText, mealFor, amountIn, setErr, renderSheet, openSheet, ' +
+      'makeEntry, addEntry, render, todayKey, shiftKey, NOTE_MAX } });\n');
     const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', timezoneId: 'America/New_York', locale: 'en-US' });
     await ctx.route(/gstatic\.com\/firebasejs\//, r => r.abort());
     await ctx.route('https://api.anthropic.com/**', r => r.abort());

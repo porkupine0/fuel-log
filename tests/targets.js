@@ -2,6 +2,7 @@
 // "Not now" keeps queued Supper Board meals, "2% milk" is a full portion but "50% of the pizza" is half, "1 / 2" amounts, one first-run card, one cost line.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/targets.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -30,8 +31,8 @@ const COST_LINE = 'about 2–3¢ a photo, about 1–2¢ a description';
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, render, helperCalc, parseAmountU, PARTIAL_RE, COST, norm, saveSettings, saveMeta });\n' + src.slice(at);
+    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const hooked = hook('Object.assign(window, { S, render, helperCalc, parseAmountU, PARTIAL_RE, COST, norm, saveSettings, saveMeta });\n');
     const errors = [];
     let reply = null;
     const kvPut = (page, k, v) => page.evaluate(([k, v]) => new Promise(res => { const r = indexedDB.open('fuel-log'); r.onsuccess = () => { const t = r.result.transaction('kv', 'readwrite'); t.objectStore('kv').put(v, k); t.oncomplete = () => { r.result.close(); res(); }; }; }), [k, v]);

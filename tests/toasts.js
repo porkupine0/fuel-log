@@ -3,6 +3,7 @@
 // Every literal string passed to toast( in index.html is rendered through the real toast function at 320 px and at 200% text size.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/toasts.js     (nothing leaves the machine)
 const { chromium } = require('playwright');
+const { hook } = require('./_hook');
 const { spawn } = require('child_process');
 const fs = require('fs');
 const path = require('path');
@@ -51,8 +52,8 @@ function toastStrings(src){
   try {
     await waitForServer();
     browser = await chromium.launch();
-    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8'), at = src.lastIndexOf('})();');
-    const hooked = src.slice(0, at) + 'Object.assign(window, { S, toast, openSheet, closeSheet, errText, sbMessage, amountIn, restoreText, toastMs: typeof toastMs === "function" ? toastMs : null });\n' + src.slice(at);
+    const src = fs.readFileSync(path.join(ROOT, 'index.html'), 'utf8');
+    const hooked = hook('Object.assign(window, { S, toast, openSheet, closeSheet, errText, sbMessage, amountIn, restoreText, toastMs: typeof toastMs === "function" ? toastMs : null });\n');
     const strings = toastStrings(src);
     const extra = ["It's after your 2:30 PM caffeine cutoff.", 'Added Latte. It\'s after your 2:30 PM caffeine cutoff.',
       'Added Chicken Burrito Bowl to Wednesday, Dec 10', 'That has caffeine, and it\'s after your 2:30 PM cutoff.',

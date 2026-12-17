@@ -15,6 +15,8 @@ README.md says what the app does. docs/NIGHTLY.md is the improvement loop's road
 - The log lives only on the phone (IndexedDB). Never lose or rewrite a user's entries. New saved fields are optional and old data/backups must still load; restore merges, never replaces.
 - Backups never include Firebase sign-in; the API key only when the user chooses.
 - Bump the cache name in sw.js (fuellog-shell-vN) when sw.js or its cached file list changes. The page itself is network-first.
+- The CSP allows the inline script by sha256 hash, not 'unsafe-inline'. After any edit to the script run `node tools/csp-hash.js` before committing;
+  a stale hash blanks the live app. tests/csp.js (`--check`) is the guard. Tests that hook the script use tests/_hook.js, which re-hashes the copy.
 - Restore and load never change a value the app's own screens can save (caps sit above every path).
 - Never remove an entry, queued photo or waiting Supper Board meal until its replacement is saved.
 - Escape all user and Claude text with esc() before putting it in HTML.
