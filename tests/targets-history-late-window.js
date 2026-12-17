@@ -190,7 +190,7 @@ const hm = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2
 
     for (const [bed, late] of [['08:00', false], ['00:30', true], ['22:30', true]]){
       await section(`late window, bedtime ${bed}, 3 AM: ${late ? 'last night rules' : 'a day sleeper logs on today'}`, async () => {
-        const days = { [D15]: [entry('y1', D15, '03:10', { meal: 'snack', title: 'Toast', items: [item({ name: 'Toast', kcal: 200 })] })],
+        const days = { [D15]: [entry('y1', D15, '03:10', { meal: late ? 'snack' : 'dinner', title: 'Toast', items: [item({ name: 'Toast', kcal: 200 })] })],
           [D16]: [coffee('c1', D16, '02:30')] };
         const { ctx, pg } = await open(at('03:00'), { days, kv: { settings: SET({ bedtime: bed, cutoffHours: 8 }), meta: { settingsSaved: true } } });
         const r = await pg.evaluate(([y, t]) => ({ ln: window.__t.lateNight(), et: window.__t.entryTime(y), caf: window.__t.dayTotals(t).lateCaf,
@@ -199,7 +199,8 @@ const hm = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2
         ok((hm(r.et) === '23:59') === late, `an add to yesterday ${late ? 'goes at 11:59 PM' : 'keeps the clock time'} (got ${hm(r.et)})`);
         ok(r.sb === (late ? D15 : D16), `a Supper Board meal for today is offered on ${late ? 'yesterday' : 'today'} (got ${r.sb})`);
         ok(r.caf === !late, `a 2:30 AM coffee ${late ? "doesn't flag today (it is last night's)" : 'counts as after the midnight cutoff'} (got ${r.caf})`);
-        ok((await pg.locator('#repeat-snack').count() > 0) === !late, `Repeat yesterday's snack is ${late ? 'hidden' : 'offered'}`);
+        const rep = late ? '#repeat-snack' : '#repeat-dinner';
+        ok((await pg.locator(rep).count() > 0) === !late, `Repeat yesterday's ${late ? 'snack' : 'dinner'} is ${late ? 'hidden' : 'offered'}`);
         const before = await dbEntries(pg);
         await pg.click('[data-act="water"]'); await pg.waitForTimeout(400);
         const e = (await dbEntries(pg)).find(x => !before.some(b => b.id === x.id));

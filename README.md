@@ -65,6 +65,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
     - A Supper Board meal sent for today offers Today and Yesterday the same way, starting on Yesterday (below).
     - So does everything you add in one tap in that window: the water buttons and Other water, drinks, One tap (your standard foods too), Recent, Copy to today, Add it again and the "Should I eat this?" picks. The message says "Added Coffee, black to yesterday at 11:59 PM" with **Today** (moves it to today, at the time you logged it) and **Undo**. If a big amount asks for a second tap first, the second tap logs it the same way.
     - "Repeat yesterday's …" isn't offered before 4 AM, since yesterday's meal is still tonight's.
+  - Between midnight and 4 AM (or for a day sleeper, in their night) the sheet button says "Copy to last night", since that is where the copy goes. A day sleeper's 0–4 AM meal guess is dinner, not snack.
 - **Targets by date.** Each day is judged by the targets you had that day. Changing your calories, macros, water, fiber, sugar, sodium, caffeine limit
   or workout plan applies from today: earlier days keep their own targets on Today, in Stats ("days within 10% of target", "days you hit protein", water
   and caffeine days), in the daily-totals CSV's "Calorie target" column and in the week view. Two changes on the same day count as one. Days before
@@ -150,6 +151,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
   - Every day you've logged, and a search across everything you've eaten. All of it works offline.
   - Search works in any language: "cafe" finds "Café", part of a Japanese word finds it, an emoji finds that emoji, and Hebrew or Arabic typed
     without vowel points finds names written with them.
+  - Search waits about a tenth of a second after you stop typing, so a long history stays smooth; Enter or clearing the box searches at once.
   - Long names and notes are shortened by whole characters, so an emoji, an accented letter or a Hindi or Thai vowel sign is never cut in half.
   - If Fuel Log is open on Today at midnight, it moves to the new day by itself (it stays put if you're looking at an earlier day).
 - **Targets.**
@@ -230,6 +232,8 @@ In the Home Screen app, Google's sign-in window sometimes doesn't come back. Tap
 Water, drinks, saved meals and typed numbers work without a key. Photos, labels, descriptions and the "Should I eat this?" answers need it.
 
 **Cost:** you pay Anthropic for what you use, measured on Opus: about 2–3¢ a photo, about 1–2¢ a description; a label read is about 1–2¢ too. It varies with the photo and the meal.
+
+Error messages fit what you did: a refused typed description says to reword it, a photo says to try another photo, a label says to try another photo of the label, and a Fix it reply or a coach question says to ask differently. A negative amount gets the same "above 0" message as 0. The Stats water chart's dashed goal line steps with the goal that was in force each day.
 
 ## Your data
 

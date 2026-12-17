@@ -78,6 +78,13 @@ a{color:var(--beet);overflow-wrap:anywhere}
 .vh{position:absolute;width:1px;height:1px;margin:-1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap;border:0;opacity:0}
 .muted{color:var(--muted)}
 .note{font-size:.7647rem;color:var(--muted)}
+.pad-a{padding:.5em .125em}
+.pad-b{padding:.375em .125em}
+.mt-sm{margin-top:.375em}
+.self-start{align-self:flex-start}
+.coach-seg{align-self:flex-start;max-width:100%;overflow-x:auto}
+.h3-skip{font:900 .875rem/1.2 var(--display);text-transform:uppercase;letter-spacing:.05em}
+.plain-b{font:inherit;color:inherit}
 svg.i{width:1.1765em;height:1.1765em;flex:none;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
 
 /* header */
@@ -611,6 +618,9 @@ const WEIGHT_U = ['g', 'kg', 'lb', 'mg'];
 // num: a plain number. The helper's yr, cm, ft, in and weight boxes take their own unit (weight: kg or lb, converted to `bare`).
 function amountIn(text, kind, bare){
   const { n, unit } = parseAmountU(text), bad = err => ({ n: NaN, err });
+  if (/^[-\u2212\u2013]\s*[\d.\u00bc-\u00be\u2150-\u215e]/.test(String(text == null ? '' : text).trim()))
+    return { n: NaN, neg: true, err: kind === 'count' ? 'Type a number of servings above 0, like 1 or 1/2.' : kind === 'vol' ? 'Enter an amount above 0, like 12 or 1/2.' :
+      "That can't be below 0." };
   if (isNaN(n)) return bad(kind === 'count' ? 'Type a number of servings, like 1 or 1/2.' :
     `Couldn't read "${cutText(String(text == null ? '' : text).trim(), 20)}" as a number. Try 12 or 1/2.`);
   if (unit === null || unit === 'count' && kind === 'count') return { n: kind === 'vol' ? n * (VOL_ML[bare] || 1) : n };
@@ -660,7 +670,7 @@ const MEAL_NAME = Object.fromEntries(MEALS);
 const MULTS = [0.25, 1 / 3, 0.5, 1, 1.5, 2];
 const same = (a, b) => Math.abs((a || 1) - (b || 1)) < 0.01;
 const multLabel = m => { const s = sbFrac(+m > 0 ? +m : 1); return /\d$/.test(s) ? `${s}×` : s; }; // ¼, ⅓, ½, ¾, 1½, 2½, 1×, 3×, 1.2×
-const mealFor = d => { const h = d.getHours(); return h >= 4 && h < 11 ? 'breakfast' : h >= 11 && h < 16 ? 'lunch' : h >= 16 && h < 22 ? 'dinner' : 'snack'; };
+const mealFor = d => { const h = d.getHours(); return h >= 4 && h < 11 ? 'breakfast' : h >= 11 && h < 16 ? 'lunch' : h >= 16 && h < 22 || h < 4 && !lastNight(d.getTime()) ? 'dinner' : 'snack'; };
 const NUTR = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'caffeine'];
 const NUTR_KIND = { kcal: 'kcal', protein: 'g', carbs: 'g', fat: 'g', fiber: 'g', sugar: 'g', sodium: 'mg', caffeine: 'mg' };
 // ===== number limits: the one table every screen and restore use.
@@ -1602,16 +1612,21 @@ function classify(e, A){
   if (e instanceof A.APIError) return { kind: e.status >= 500 ? 'busy' : 'api', detail };
   return { kind: 'api', detail: String((e && e.message) || '') };
 }
-function errText(err){
-  const k = err && err.kind, d = err && err.detail ? ` (${err.detail})` : '';
-  return k === 'nokey' ? 'Add your Claude API key in Settings to read photos and descriptions.'
-    : k === 'offline' ? "No connection right now. It'll be read when you're back online."
+// ctx says what the user did: 'photo' (default), 'text' (typed description), 'label', 'fix' (Fix it reply), 'coach' (a question or suggestions)
+const errCtx = q => q && q.mode === 'label' ? 'label' : q && q.kind === 'text' ? 'text' : 'photo';
+function errText(err, ctx){
+  const k = err && err.kind, d = err && err.detail ? ` (${err.detail})` : '', asked = ctx === 'fix' || ctx === 'coach';
+  return k === 'nokey' ? `Add your Claude API key in Settings to ${asked ? 'ask Claude' : ctx === 'text' ? 'read descriptions' : ctx === 'label' ? 'read labels' :
+      ctx === 'photo' ? 'read photos' : 'read photos and descriptions'}.`
+    : k === 'offline' ? (asked ? 'No connection right now. Try again when you’re back online.' : "No connection right now. It'll be read when you're back online.")
     : k === 'auth' ? "Your API key didn't work. Check it in Settings."
     : k === 'perm' ? `Your API key isn't allowed to do this. Check it in the Anthropic Console.${d}`
     : k === 'rate' ? 'Too many requests right now. Try again in a minute.'
     : k === 'badreq' ? `Claude couldn't take that request.${d}`
     : k === 'busy' ? 'Claude is busy right now. Try again in a minute.'
-    : k === 'refused' ? 'Claude declined to read that one. Try a different photo, or describe it.'
+    : k === 'refused' ? 'Claude declined to read that one. ' + (ctx === 'text' ? 'Try wording it differently, or enter the numbers yourself.' :
+      ctx === 'label' ? 'Try another photo of the label, or enter the numbers yourself.' : ctx === 'fix' ? 'Try wording the change differently, or edit the numbers yourself.' :
+      ctx === 'coach' ? 'Try asking a different way.' : 'Try a different photo, or describe it.')
     : k === 'bad' ? 'The answer came back in an unexpected shape. Try again.'
     : `Something went wrong talking to Claude.${d}`;
 }
@@ -1623,7 +1638,7 @@ function noteText(v){
   const t = String(v == null ? '' : v).replace(/\s+/g, ' ').trim();
   if (t.length <= NOTE_MAX) return t;
   const cut = cutText(t, NOTE_MAX), end = Math.max(...['. ', '! ', '? ', '。', '！', '？', '।'].map(x => cut.lastIndexOf(x)));
-  return end > 0 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '').replace(/[,;:\-–]+$/, '') + '…';
+  return end > NOTE_MAX / 2 ? cut.slice(0, end + 1) : cut.replace(/\s+\S*$/, '').replace(/[,;:\-–]+$/, '') + '…';
 }
 const round1 = v => Math.round(v * 10) / 10;
 // grams and label calories keep one decimal (4 servings of 0.5 g fat is 2 g); photo estimates round calories to the nearest 5; show them with fmt/fmt1
@@ -1841,7 +1856,7 @@ async function queueRead({ kind, mode, blob, text, caption, date, t, meal, err }
   const q = { id: newId(), entryId: newId(), kind, mode, blob: blob || null, text: text || '', caption: caption || '', date, t, meal: meal || '', error: err || null };
   const e = placeholder(date, q);
   const stuck = err && !retryable(err); // e.g. a key that didn't work: kept for "Try again now" once it's fixed, not retried by itself
-  if (stuck){ e.status = 'failed'; e.error = errText(err); saveDay(date); }
+  if (stuck){ e.status = 'failed'; e.error = errText(err, errCtx(q)); saveDay(date); }
   const day = lastSave, ok = await enqueue(q) && await day;
   render();
   if (stuck) return ok ? q.entryId : null;
@@ -1916,7 +1931,7 @@ async function readQueue(){
         scheduleRetry(err);
         break;
       }
-      q.error = err; e.status = 'failed'; e.error = errText(err);
+      q.error = err; e.status = 'failed'; e.error = errText(err, errCtx(q));
       try { await putQ(q); } catch (x){}
       saveDay(again.date); render(); continue;
     }
@@ -2265,8 +2280,9 @@ function queueBanner(date){
     `<b>${what} waiting for a connection</b><span>${n === 1 ? "It'll" : "They'll"} be read as soon as you're back online${ph ? ', then the ' +
     (ph === 1 ? 'photo is' : 'photos are') + ' deleted' : ''}.</span>` +
     `<div class="row"><button type="button" class="btn sm" data-act="tryQueue" id="tryQueue">Try now</button></div></div>`;
-  if (waiting.some(q => q.error)) return `<div class="banner water" id="queueTip"><b>${what} waiting</b><span>${esc(errText(waiting.find(q =>
-    q.error).error))}</span><div class="row"><button type="button" class="btn sm" data-act="tryQueue" id="tryQueue">Try now</button></div></div>`;
+  const w1 = waiting.find(q => q.error);
+  if (w1) return `<div class="banner water" id="queueTip"><b>${what} waiting</b><span>${esc(errText(w1.error, errCtx(w1)))}</span>` +
+    `<div class="row"><button type="button" class="btn sm" data-act="tryQueue" id="tryQueue">Try now</button></div></div>`;
   return '';
 }
 function quickAdd(date){
@@ -2422,7 +2438,7 @@ function niceTop(v, min){
 }
 function chartSvg(points, goal, opts){
   const W = Math.max(120, Math.min(340, document.documentElement.clientWidth - 64)), H = 172, R = 8, T = 10, B = 24, ih = H - T - B, n = points.length;
-  const maxV = Math.max(goal || 0, ...points.map(p => p.v));
+  const goals = Array.isArray(goal) ? goal : null, maxV = Math.max(...(goals || [goal || 0]), ...points.map(p => p.v));
   const top = niceTop(maxV * 1.1, opts.step);
   const y = v => T + ih - (v / top) * ih;
   const lbl = opts.fmt || (v => fmt(v));
@@ -2436,7 +2452,11 @@ function chartSvg(points, goal, opts){
       `height="${h.toFixed(1)}"><title>${esc(p.title)}</title></rect>`;
     if (p.tick) s += `<text x="${(L + i * bw + bw / 2).toFixed(1)}" y="${H - 7}" text-anchor="middle">${esc(p.tick)}</text>`;
   });
-  if (goal) s += `<line class="goal" x1="${L}" x2="${W - R}" y1="${y(goal).toFixed(1)}" y2="${y(goal).toFixed(1)}"/>`;
+  if (goals){
+    let d = '';
+    goals.forEach((g, i) => { const x0 = L + i * bw, x1 = x0 + bw; d += `${i ? 'L' : 'M'}${x0.toFixed(1)} ${y(g).toFixed(1)}L${x1.toFixed(1)} ${y(g).toFixed(1)}`; });
+    if (d) s += `<path class="goal" fill="none" d="${d}"/>`;
+  } else if (goal) s += `<line class="goal" x1="${L}" x2="${W - R}" y1="${y(goal).toFixed(1)}" y2="${y(goal).toFixed(1)}"/>`;
   return `<div class="chart">${s}</svg></div>`;
 }
 const stat = (v, l, d) => `<div class="stat"><div class="v num">${v}</div><div class="l">${l}</div>${d || ''}</div>`;
@@ -2497,7 +2517,7 @@ function statsView(){
     ${st.extras ? `<div class="stats">${stat(`${fmt(A.avg('fiber'))} g`, 'fiber a day')}${stat(`${fmt(A.avg('sugar'))} g`,
       'sugar a day')}${stat(`${fmt(A.avg('sodium'))} mg`, 'sodium a day')}</div>` : ''}</section>`);
   const fromPct = A.sum('water') ? Math.round(A.sum('fromDrinks') / A.sum('water') * 100) : 0;
-  sec.push(`<section class="card"><h2>Water</h2>${chartSvg(waterPts, st.unit === 'ml' ? st.waterMl : st.waterMl / OZ, {
+  sec.push(`<section class="card"><h2>Water</h2>${chartSvg(waterPts, days.map(d => targetsFor(d).water / (st.unit === 'ml' ? 1 : OZ)), {
     label: 'Water each day, with your goal as a dashed line',
     step: st.unit === 'ml' ? 1000 : 32
   })}
@@ -2605,14 +2625,14 @@ function searchResults(q){
     }
     if (hits.length >= 80) break;
   }
-  if (!hits.length) return `<p class="note" style="padding:8px 2px">Nothing matches “${esc(q)}”.</p>`;
+  if (!hits.length) return `<p class="note pad-a">Nothing matches “${esc(q)}”.</p>`;
   return `<div class="days">${hits.map(([k, e]) => {
     const x = sumItems(e.items);
     return `<button type="button" class="dayrow" data-act="openFound" data-v="${k}" data-id="${esc(e.id)}" id="f-${esc(e.id)}">` +
       `<span class="dd">${esc(e.title)}</span><span class="num">${fmt(x.kcal)} cal</span><span class="sub ` +
       `num">${esc(dateLabel(k))}, ${timeLabel(e.t)} · P ${fmt1(x.protein)} · C ${fmt1(x.carbs)} · F ${fmt1(x.fat)}</span></button>`;
   }).join('')}</div>
-    <p class="note" style="padding:6px 2px">${plural(hits.length, 'match', 'matches')}${hits.length >= 80 ? ', showing the newest 80' : ''}. Tap one to open it.</p>`;
+    <p class="note pad-b">${plural(hits.length, 'match', 'matches')}${hits.length >= 80 ? ', showing the newest 80' : ''}. Tap one to open it.</p>`;
 }
 
 // ---------- settings ----------
@@ -2656,8 +2676,8 @@ function settingsView(){
     ${sw('countDrinks', st.countDrinks, 'Count other drinks toward water',
       'Coffee, tea, soda, juice, milk and energy drinks count by how much water is in them. Alcohol doesn’t count.', 'sw-drinks')}
     ${st.countDrinks ? `<details class="more"><summary>How each drink counts</summary><div class="tl">${DTYPES.filter(d =>
-      d[0] !== 'water').map(d => `<div><span>${d[1]}</span><b class="num">${Math.round(d[2] * 100)}%</b></div>`).join('')}</div><p class="note" ` +
-      `style="margin-top:6px">Studies of how well drinks hydrate find coffee and tea, in normal amounts, about as good as water.</p></details>` : ''}
+      d[0] !== 'water').map(d => `<div><span>${d[1]}</span><b class="num">${Math.round(d[2] * 100)}%</b></div>`).join('')}</div><p class="note mt-sm">` +
+      `Studies of how well drinks hydrate find coffee and tea, in normal amounts, about as good as water.</p></details>` : ''}
     ${sw('weekly', st.weekly, 'Weekly calorie budget', 'Shows the week’s calories on Today, so one big dinner averages out.', 'sw-weekly')}
     ${st.weekly ? `<div class="toggle"><span class="tl2">Week starts on</span><div class="seg" role="group" aria-label="Week starts on">` +
       `<button type="button" data-act="weekStart" data-v="0" aria-pressed="${st.weekStart === 0}" id="ws-0">Sun</button><button type="button" ` +
@@ -2893,9 +2913,11 @@ function wireErrors(){
     first = first || f;
   });
   const msg = errs.map(p => p.textContent.trim()).join(' ');
-  if (failed || msg !== errSig) announce(msg);
+  const moves = !!(failed && first);
+  if (moves) announce('');
+  else if (failed || msg !== errSig) announce(msg);
   errSig = msg;
-  if (failed && first) first.focus();
+  if (moves) first.focus();
 }
 function openSheet(state){
   if (!S.sheet) lastFocus = document.activeElement;
@@ -3073,7 +3095,7 @@ function editSheet(R){
     ${!R.isNew ? `<div class="row2">
       <button type="button" class="btn" data-act="keepEntry" id="keepEntry"${saved ? ' disabled' : ''}>${saved ? 'Saved for one tap' : 'Save as a one-tap meal'}</button>
       ${existing && existing.date !== todayKey() ? `<button type="button" class="btn" data-act="copyToday" id="copyToday">Copy to ` +
-        `today</button>` : `<button type="button" class="btn" data-act="copyAgain" id="copyAgain">Add it again</button>`}
+        `${lateTap(todayKey()) ? 'last night' : 'today'}</button>` : `<button type="button" class="btn" data-act="copyAgain" id="copyAgain">Add it again</button>`}
     </div>
     <button type="button" class="btn danger" data-act="delEntry" id="delEntry">${R.confirmDel ? 'Tap again to delete' : 'Delete'}</button>` : ''}`;
 }
@@ -3198,7 +3220,7 @@ function failedSheet(R){
   const pending = e.status === 'pending';
   return `${head(pending ? 'Waiting to be read' : "Couldn't read this")}
     <p>${pending ? (!S.apiKey ? 'Add your Claude API key in Settings, and it gets read right away.' : navigator.onLine === false ||
-      (q && q.error && q.error.kind === 'offline') ? "It'll be read as soon as you're back online." : q && q.error ? esc(errText(q.error)) :
+      (q && q.error && q.error.kind === 'offline') ? "It'll be read as soon as you're back online." : q && q.error ? esc(errText(q.error, errCtx(q))) :
       'Claude is reading it now.') : esc(e.error || "Claude couldn't read it.")}</p>
     ${e.caption ? `<p class="note">Caption: “${esc(e.caption)}”</p>` : ''}
     ${q ? `<button type="button" class="primary" data-act="retryEntry" id="retryEntry"${!S.apiKey ? ' disabled' : ''}>Try again now</button>` : ''}
@@ -3322,7 +3344,7 @@ function coachSheet(R){
         'Offline, these come from the foods you already eat.'}</p>`;
   }
   return `${head('Should I eat this?')}
-    <div class="seg" role="group" aria-label="What to ask" style="align-self:flex-start;max-width:100%;overflow-x:auto">${modes.map(([k, l]) =>
+    <div class="seg coach-seg" role="group" aria-label="What to ask">${modes.map(([k, l]) =>
       `<button type="button" data-act="coachMode" data-v="${k}" aria-pressed="${R.mode === k}" id="cm-${k}">${l}</button>`).join('')}</div>
     <p class="note num">Left ${S.date === todayKey() ? 'today' : `on ${esc(dayWord(S.date))}`}: ${fmt(r.kcal)} cal · ${fmt(r.protein)} g protein · ${fmt(r.carbs)} g carbs · ${fmt(r.fat)} g fat</p>
     ${body}
@@ -3335,7 +3357,7 @@ function coachResult(R){
     const t = sumItems(res.items), m = Math.max(0.1, Math.min(4, res.mult || 1));
     const v = R.resMode !== 'fit' ? 'yes' : ['yes', 'adjust'].includes(res.verdict) ? res.verdict : 'no'; // a class name: only known values
     const label = R.resMode === 'fit' ? (v === 'yes' ? 'Fits' : v === 'adjust' ? 'Fits with a change' : 'Over your targets') : 'Eat about this much';
-    return `<div class="verdict ${v}" id="coachVerdict"><b>${label}</b><span><b style="font:inherit;color:inherit">${esc(res.headline)}</b></span><span>${esc(res.advice)}</span>
+    return `<div class="verdict ${v}" id="coachVerdict"><b>${label}</b><span><b class="plain-b">${esc(res.headline)}</b></span><span>${esc(res.advice)}</span>
       <span class="note num">${esc(res.title)}: ${fmt(t.kcal)} cal · P ${fmt1(t.protein)} · C ${fmt1(t.carbs)} · F ${fmt1(t.fat)}${!same(m, 1) ?
         ` · suggested: ${esc(res.portion || multLabel(m))} (${fmt(t.kcal * m)} cal)` : ''}</span></div>
       <div class="row2">${!same(m, 1) ? `<button type="button" class="primary" data-act="coachLog" data-v="suggested" id="coachLogS">` +
@@ -3346,16 +3368,16 @@ function coachResult(R){
     return `<div class="items" id="menuPicks">${res.picks.map((p, i) => `<div class="pick"><div class="ph"><b>${i + 1}. ${esc(p.name)}</b>` +
       `<span class="ikcal num">${fmt(p.kcal)}</span></div><span class="nums num">${esc(p.portion)} · P ${fmt1(p.protein)} · C ${fmt1(p.carbs)} · ` +
       `F ${fmt1(p.fat)}</span><span>${esc(p.why)}</span>${p.swaps.length ? `<span class="note">Ask for: ${p.swaps.map(esc).join('; ')}</span>` :
-      ''}<button type="button" class="btn sm" data-act="coachPick" data-i="${i}" id="pick-${i}" style="align-self:flex-start">Log this</button>` +
+      ''}<button type="button" data-act="coachPick" data-i="${i}" id="pick-${i}" class="btn sm self-start">Log this</button>` +
       `</div>`).join('')}</div>
-      ${res.skip.length ? `<h3 style="font:900 14px/1.2 var(--display);text-transform:uppercase;letter-spacing:.05em">Maybe skip</h3>` +
+      ${res.skip.length ? `<h3 class="h3-skip">Maybe skip</h3>` +
         `<div class="tl">${res.skip.map(s => `<div><span><b>${esc(s.name)}</b> · ${esc(s.why)}</span></div>`).join('')}</div>` : ''}
       ${res.note ? `<p class="note">${esc(res.note)}</p>` : ''}`;
   }
   return `<div class="items" id="snackIdeas">${res.ideas.map((p, i) => `<div class="pick"><div class="ph"><b>${esc(p.name)}${p.mine ?
     '<span class="mine">your foods</span>' : ''}</b><span class="ikcal num">${fmt(p.kcal)}</span></div><span class="nums num">${esc(p.portion)} · ` +
     `P ${fmt1(p.protein)} · C ${fmt1(p.carbs)} · F ${fmt1(p.fat)}</span>${p.why ? `<span>${esc(p.why)}</span>` :
-    ''}<button type="button" class="btn sm" data-act="coachSnack" data-i="${i}" id="snack-${i}" style="align-self:flex-start">Log this</button>` +
+    ''}<button type="button" data-act="coachSnack" data-i="${i}" id="snack-${i}" class="btn sm self-start">Log this</button>` +
     `</div>`).join('')}</div>`;
 }
 function ownSnacks(){
@@ -3390,7 +3412,7 @@ async function coachGo(){
     }
     R.result = { ideas }; R.resMode = 'snack'; renderSheet(); return;
   }
-  if (!S.apiKey){ setErr(R, errText({ kind: 'nokey' })); renderSheet(); return; }
+  if (!S.apiKey){ setErr(R, errText({ kind: 'nokey' }, 'coach')); renderSheet(); return; }
   if (navigator.onLine === false){ setErr(R, 'This needs a connection. Try again when you’re back online.'); renderSheet(); return; }
   if ((R.mode === 'fit' || R.mode === 'howmuch') && !R.text.trim() && !R.photos.length){ setErr(R, 'Type what it is, or snap a photo.', 'co-text'); renderSheet(); return; }
   R.busy = true; renderSheet();
@@ -3471,7 +3493,7 @@ Suggest 4 snacks that fit what's left and suit the time of day. Put foods this p
     R.resMode = mode;
   } catch (e){
     if (e && e.kind === 'cancel'){ R.busy = false; return; }
-    setErr(R, errText(e && e.kind ? e : { kind: 'api' }));
+    setErr(R, errText(e && e.kind ? e : { kind: 'api' }, 'coach'));
     if (mode === 'snack' && e && retryable(e)){
       const ideas = ownSnacks();
       if (ideas.length){
@@ -3506,6 +3528,7 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces 
     job: sb ? null : job });
   startTicker();
   readCtl = new AbortController();
+  const rctx = mode === 'label' ? 'label' : blob ? 'photo' : 'text';
   try {
     if (mode === 'label'){
       const r = await readLabel({ blob, caption, signal: readCtl.signal });
@@ -3542,7 +3565,7 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces 
     if (job.moved) return;
     stopTicker(); readCtl = null;
     if (url) URL.revokeObjectURL(url);
-    if (sb) return sbBack(sb, e && e.kind === 'cancel' ? '' : errText(e && e.kind ? e : { kind: 'api' }));
+    if (sb) return sbBack(sb, e && e.kind === 'cancel' ? '' : errText(e && e.kind ? e : { kind: 'api' }, rctx));
     if (e && e.kind === 'cancel'){
       closeSheet();
       // Stop: nothing is added, but the photo (deleted otherwise) or the words can come back
@@ -3562,10 +3585,10 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces 
     if (blob){
       closeSheet();
       const id = await queueRead({ kind: 'photo', mode: mode || 'meal', blob, caption, date, t, meal, err });
-      if (id) openSheet({ kind: 'failed', id }); else toast(errText(err));
+      if (id) openSheet({ kind: 'failed', id }); else toast(errText(err, rctx));
       return;
     }
-    openSheet(describeAgain({ text, caption, date, t, meal, replaces }, errText(err)));
+    openSheet(describeAgain({ text, caption, date, t, meal, replaces }, errText(err, rctx)));
   }
 }
 // the describe sheet again after a description couldn't be read: the text, and the day, time and meal it was for, are kept
@@ -4176,7 +4199,7 @@ function sbSheet(R){
 function sbReadServings(R){
   const r = sbServ(R), n = r.n;
   if (!(n > 0 && n <= LIMITS.sb.servings)){
-    setErr(R, isNaN(n) && String(R.servings || '').trim() ? r.err : `Servings must be a number above 0, at most ${LIMITS.sb.servings} (like 1.5 or 1/2).`, 'sb-serv');
+    setErr(R, isNaN(n) && !r.neg && String(R.servings || '').trim() ? r.err : `Servings must be a number above 0, at most ${LIMITS.sb.servings} (like 1.5 or 1/2).`, 'sb-serv');
     renderSheet(); return 0; }
   return n;
 }
@@ -4501,7 +4524,7 @@ document.addEventListener('click', ev => {
     case 'waterOther': openSheet({ kind: 'waterOther', amt: '', error: '' }); break;
     case 'addWaterOther': {
       const raw = String(R.amt || '').trim(), r = amountIn(raw, 'vol', st.unit), ml = r.n;
-      if (raw && isNaN(ml)){ setErr(R, r.err, 'wo-amt'); renderSheet(); break; }
+      if (raw && isNaN(ml) && !r.neg){ setErr(R, r.err, 'wo-amt'); renderSheet(); break; }
       if (!(ml > 0)){ setErr(R, 'Enter an amount above 0, like 12 or 1/2.', 'wo-amt'); renderSheet(); break; }
       if (tinyMl(raw, ml)){ setErr(R, tinyMl(raw, ml), 'wo-amt'); renderSheet(); break; }
       if (ml > LIMITS.drinkMl.max){ setErr(R, tooMuchMl(), 'wo-amt'); renderSheet(); break; }
@@ -4721,7 +4744,7 @@ document.addEventListener('click', ev => {
     case 'multUse': {
       const it = R.draft.items[i], raw = String(R.multText || '').trim(), r = amountIn(raw, 'count'), M = LIMITS.mult; if (!it) break;
       const sized = { ...it, mult: r.n }, o = r.n >= M.min ? overLogged(sized) : null;
-      setErr(R, !raw || isNaN(r.n) ? 'Type how many, like ¾, 2 1/2 or 3.' : !(r.n > 0) ? 'Type an amount above 0, like ¾ or 2.' :
+      setErr(R, !raw || isNaN(r.n) && !r.neg ? 'Type how many, like ¾, 2 1/2 or 3.' : !(r.n > 0) ? 'Type an amount above 0, like ¾ or 2.' :
         r.n < M.min ? 'At least ⅛ of the item. For less, change its numbers with Edit.' : o && o.max ? loggedMax(sized, o) : '', `mo-${i}`, 'multErr');
       if (!R.multErr){ it.mult = r.n; R.multBox = -1; R.bigMsg = ''; }
       renderSheet(); break;
@@ -4768,7 +4791,7 @@ document.addEventListener('click', ev => {
         R.draft.confidence = r.confidence;
         R.draft.exact = !!R.draft.exact && r.allKept;
         R.fix = '';
-      }).catch(e => { if (S.sheet === R && !(e && e.kind === 'cancel')) setErr(R, errText(e && e.kind ? e : { kind: 'api' }), 'ed-fix', 'fixError'); })
+      }).catch(e => { if (S.sheet === R && !(e && e.kind === 'cancel')) setErr(R, errText(e && e.kind ? e : { kind: 'api' }, 'fix'), 'ed-fix', 'fixError'); })
         .finally(() => { readCtl = null; if (S.sheet === R){ R.busy = false; renderSheet(); } });
       break;
     }
@@ -4789,7 +4812,7 @@ document.addEventListener('click', ev => {
     case 'labelMeal': R.meal = b.dataset.v; R.mealSet = true; renderSheet(); break;
     case 'saveLabel': {
       const custom = String(R.custom || '').trim(), r = custom ? amountIn(custom, 'count') : { n: 0 }, typed = r.n;
-      if (custom && !(typed > 0)){ setErr(R, r.err || 'Servings should be a number above 0, like 1.5 or 1/2.', 'lb-custom'); renderSheet(); break; }
+      if (custom && !(typed > 0)){ setErr(R, (r.neg ? '' : r.err) || 'Servings should be a number above 0, like 1.5 or 1/2.', 'lb-custom'); renderSheet(); break; }
       const SV = LIMITS.servings;
       if (typed > SV.max){ setErr(R, `Servings should be at most ${fmt(SV.max)}. Check the number.`, 'lb-custom'); renderSheet(); break; }
       const servings = typed || R.servings || 1, it = { ...R.item, name: cutText((R.name || R.item.name).trim(), 80) || 'Packaged food', mult: servings };
@@ -5006,10 +5029,12 @@ document.addEventListener('click', ev => {
     case 'toastMore': { const f = S.toastMore; toastHide(); if (f) f(); break; }
   }
 });
+let searchTimer = 0;
+function runSearch(){ clearTimeout(searchTimer); const r = $('#results'); if (r) r.innerHTML = searchResults(S.q); }
 document.addEventListener('input', ev => {
   const t = ev.target, R = S.sheet;
   if (t.dataset.cap){ S.caption = t.value; return; }
-  if (t.dataset.q){ S.q = t.value; const r = $('#results'); if (r) r.innerHTML = searchResults(S.q); return; }
+  if (t.dataset.q){ S.q = t.value; if (t.value.trim()){ clearTimeout(searchTimer); searchTimer = setTimeout(runSearch, 150); } else runSearch(); return; }
   if (t.dataset.paste){ S.pasteText = t.value; return; }
   if (t.dataset.ib){ IB[t.dataset.ib] = t.value; return; }
   if (t.dataset.inc){ S.incKey = t.checked; return; }
@@ -5110,6 +5135,7 @@ document.addEventListener('keydown', ev => {
   }
   if (ev.key === 'Escape' && S.sheet){ if (S.sheet.kind === 'reading'){ if (readCtl) readCtl.abort(); } else dismissSheet(); return; }
   if (ev.key === 'Enter' && /^mo-\d+$/.test(t.id)){ ev.preventDefault(); const u = $('#mo-use-' + t.id.slice(3)); if (u) u.click(); return; }
+  if (ev.key === 'Enter' && t.dataset && t.dataset.q){ ev.preventDefault(); runSearch(); return; }
   if (ev.key === 'Enter' && t.id === 'ed-fix'){ ev.preventDefault(); $('#fixIt') && $('#fixIt').click(); }
   if (ev.key === 'Enter' && t.id === 'caption'){ ev.preventDefault(); t.blur(); }
   if (ev.key === 'Enter' && (t.id === 'ib-pass' || t.id === 'ib-email')){ ev.preventDefault(); if (t.id === 'ib-email') $('#ib-pass') && $('#ib-pass').focus(); else ibEmail(); }

@@ -325,7 +325,7 @@ const hm = t => { const d = new Date(t); return `${pad(d.getHours())}:${pad(d.ge
       const { ctx, pg } = await open({ key: true, meal: ideas });
       await pg.click('#coachBtn'); await pg.click('#cm-snack'); await pg.click('#coachGo'); await pg.waitForSelector('#snack-0');
       await pg.click('#snack-0'); await pg.waitForTimeout(200);
-      const asked = (await pg.textContent('#sheet-live')).trim(); // in a sheet the ask is the sheet's error, read out there
+      const asked = (await pg.textContent('.err')).trim(); // in a sheet the ask is the sheet's error
       ok(!(await dbEntries(pg)).length && /That's a lot — 150,000 cal\? Tap Log this once more/.test(asked), 'the first tap asks: ' + asked);
       await pg.click('#snack-0'); await gone(pg); await pg.waitForTimeout(200);
       const it = (await dbEntries(pg))[0].items[0];

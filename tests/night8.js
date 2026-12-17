@@ -145,8 +145,8 @@ const hm = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2
       const { ctx, pg } = await open(at('12:00'), { days: { [D16]: [entry('b1', D16, '11:00')] } });
       await pg.click('#e-b1'); await pg.waitForSelector('#copyAgain');
       await pg.click('#copyAgain'); await pg.waitForTimeout(200);
-      const live = (await pg.textContent('#sheet-live')).trim();
-      ok(/That's a lot — 6,000 cal\? Tap Add it again once more to log it\./.test(live), `the sheet's live region says it ("${live}")`);
+      const live = (await pg.textContent('.err')).trim(), moved = await pg.evaluate(() => document.activeElement.id);
+      ok(/That's a lot — 6,000 cal\? Tap Add it again once more to log it\./.test(live) && moved === 'copyAgain', `the sheet says it, and focus goes to the button ("${live}")`);
       ok(!(await toasts(pg)).some(t => /a lot/.test(t)), 'not as a toast');
       ok(await pg.isVisible('#sheet'), 'the sheet stays open');
       const desc = await pg.getAttribute('#copyAgain', 'aria-describedby') || '', errId = await pg.$eval('#sheet .err', p => p.id).catch(() => '');
@@ -161,8 +161,8 @@ const hm = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2
       const { ctx, pg } = await open(at('12:00'), { days: { [D14]: [entry('h1', D14, '12:00', { items: [item({ kcal: 300, mult: 600 })] })] } });
       await pg.click('#prevDay'); await pg.click('#prevDay'); await pg.click('#e-h1'); await pg.waitForSelector('#copyToday');
       await pg.click('#copyToday'); await pg.waitForTimeout(200);
-      const live = (await pg.textContent('#sheet-live')).trim();
-      ok(/^Not added\. 600 × Big burrito logs 180,000 cal/.test(live), `refused in the live region ("${live}")`);
+      const live = (await pg.textContent('.err')).trim();
+      ok(/^Not added\. 600 × Big burrito logs 180,000 cal/.test(live), `refused in the sheet ("${live}")`);
       ok(!(await toasts(pg)).some(t => /Not added/.test(t)), 'not as a toast');
       await pg.click('#copyToday'); await pg.waitForTimeout(300);
       ok((await dbEntries(pg)).length === 1, 'a second tap still adds nothing');

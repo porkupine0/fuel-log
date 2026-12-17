@@ -1,6 +1,6 @@
-// Sheet errors reach a screen reader: every error a sheet shows is copied into the sheet's one live region (or has role=alert), is tied to its
-// field with aria-describedby (and aria-invalid on an input), and a failed action moves focus to that field; a plain re-render doesn't say it
-// again, and the same failure twice is said twice. The 200% text check at the end: the add buttons' icons grow with the text.
+// Sheet errors reach a screen reader once: an error whose field takes focus is tied to it with aria-describedby (and aria-invalid on an input)
+// and the live region stays quiet; an error with no field to focus is copied into the sheet's one live region (or has role=alert). A plain
+// re-render says nothing again. The 200% text check at the end: the add buttons' icons grow with the text.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/announce.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -60,14 +60,15 @@ const sbText = p => `Supper Board → Fuel Log: ${p.servingsEaten} servings of $
           n: errs.length,
           texts: errs.map(p => p.textContent.trim()),
           spoken: errs.every(p => p.getAttribute('role') === 'alert' || (live && panel.contains(live) && /alert|polite|assertive/.test(
-            (live.getAttribute('role') || '') + (live.getAttribute('aria-live') || '')) && live.textContent.includes(p.textContent.trim()))),
+            (live.getAttribute('role') || '') + (live.getAttribute('aria-live') || '')) && live.textContent.includes(p.textContent.trim())) ||
+            (!!f && document.activeElement === f && (f.getAttribute('aria-describedby') || '').split(/\s+/).includes(p.id) && live.textContent.trim() === '')),
           linked: !!f && errs.some(p => p.id && (f.getAttribute('aria-describedby') || '').split(/\s+/).includes(p.id)),
           invalid: !f || !/^(INPUT|TEXTAREA|SELECT)$/.test(f.tagName) || f.getAttribute('aria-invalid') === 'true',
           focus: document.activeElement && document.activeElement.id
         };
       }, field);
       ok(r.n >= 1, `${label}: an error shows (${r.texts.join(' | ').slice(0, 70)})`);
-      ok(r.spoken, `${label}: the error is in the live region or has role=alert`);
+      ok(r.spoken, `${label}: the error is read once: the focused field points to it, or the live region or role=alert has it`);
       ok(r.linked, `${label}: #${field} has aria-describedby pointing at the error`);
       ok(r.invalid, `${label}: #${field} is aria-invalid`);
       ok(r.focus === field, `${label}: focus is on #${field} (is ${r.focus})`);
@@ -144,21 +145,21 @@ const sbText = p => `Supper Board → Fuel Log: ${p.servingsEaten} servings of $
       await ctx.close();
     });
 
-    await section('Said when it happens, not on every render; the same failure is said again', async () => {
+    await section('Read once when it happens, not on every render', async () => {
       const { ctx, pg } = await open();
       await openFood(pg);
       const live0 = await pg.evaluate(() => { window.__liveEl = document.querySelector('#sheet-live'); return !!window.__liveEl; });
       ok(live0, 'the sheet has a live region');
       await click(pg, '#mn-add');
       const n1 = await pg.evaluate(() => window.__said.filter(t => /Give it a name/.test(t)).length);
-      ok(n1 === 1, 'the first failure is said once (' + n1 + ')');
+      ok(n1 === 0 && await pg.evaluate(() => document.activeElement.id) === 'mn-name', 'the first failure moves focus and the live region stays quiet (' + n1 + ')');
       await click(pg, '#mn-add');
       const n2 = await pg.evaluate(() => window.__said.filter(t => /Give it a name/.test(t)).length);
-      ok(n2 === 2, 'the same failure again is said again (' + n2 + ')');
+      ok(n2 === 0, 'the same failure again is read through the focus move, not the live region (' + n2 + ')');
       await pg.click('#mm-lunch'); await settle(pg);
       const n3 = await pg.evaluate(() => window.__said.filter(t => /Give it a name/.test(t)).length);
       const f3 = await pg.evaluate(() => document.activeElement.id);
-      ok(n3 === 2, 'a render that changes nothing about the error says nothing (' + n3 + ')');
+      ok(n3 === 0, 'a render that changes nothing about the error says nothing (' + n3 + ')');
       ok(f3 === 'mm-lunch', 'and focus stays where it was (' + f3 + ')');
       await pg.fill('#mn-name', 'Toast'); await pg.fill('#mn-kcal', '100'); await click(pg, '#mn-add'); await settle(pg);
       const same = await pg.evaluate(() => window.__liveEl === document.querySelector('#sheet-live') && document.body.contains(window.__liveEl));
