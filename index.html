@@ -543,7 +543,9 @@ const fmt1 = n => (Math.round((n || 0) * 10) / 10).toLocaleString('en-US');
 const clone = o => JSON.parse(JSON.stringify(o));
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2, 7);
 const plural = (n, w, pl) => `${fmt1(n)} ${Math.abs(n - 1) < 1e-9 ? w : pl || w + 's'}`;
-const norm = s => String(s || '').normalize('NFKD').replace(/[\u0300-\u036f]/g, '').normalize('NFC').toLowerCase().replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
+// folds accents only on Latin letters (Café → cafe); keeps marks in other scripts (दाल ≠ दिल, й ≠ и); '' when there's no letter or digit
+const norm = s => { const k = String(s || '').normalize('NFKD').replace(/(\p{Script=Latin})[\u0300-\u036f]+/gu, '$1').normalize('NFC').toLowerCase()
+  .replace(/[^\p{L}\p{M}\p{N}]+/gu, ' ').trim(); return /[\p{L}\p{N}]/u.test(k) ? k : ''; };
 const num = v => { const n = Number(String(v == null ? '' : v).replace(/[^0-9.\-]/g, '')); return isFinite(n) && n > 0 ? n : 0; };
 // Reads a number the person typed: "2", "0.5", "1,5", "1/2", "1 1/2", "½", "1½", "2,500", with an optional unit after ("16 oz", "20g").
 // Returns NaN when it isn't clearly one number (so the caller can show an error instead of logging a wrong amount).
@@ -1299,7 +1301,12 @@ function normFood(f, k){
 function normFoods(obj){
   const out = {};
   if (isObj(obj)) for (const [k, f] of Object.entries(obj)){ const g = SAFE_KEY(k) && normFood(f, k); if (g) out[k] = g; }
-  for (const g of Object.values({ ...out })){ const n = norm(g.name); if (n && !(n in out) && SAFE_KEY(n)) out[n] = g; }
+  // a food saved under the pre-2026-12-17 key (a–z, 0–9 only: "Café" → "caf", "おにぎり" → "") moves to its name's key now: same food,
+  // nothing dropped; any other key, or a key already taken, stays as it is
+  const oldKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  for (const [k, g] of Object.entries(out)){
+    const n = norm(g.name); if (n && n !== k && k === oldKey(g.name) && !(n in out) && SAFE_KEY(n)){ out[n] = g; delete out[k]; }
+  }
   return out;
 }
 // a negative number never counts (it would subtract from a day); a non-number counts as 0

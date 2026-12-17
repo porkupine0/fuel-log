@@ -1,6 +1,6 @@
 // Names with no a–z or 0–9 (Japanese, emoji) and accented names: remembered "your numbers" apply only to the same food,
 // "Saved for one tap" matches only the same title, and search finds "cafe" in "Café" / "caffè". Old remembered numbers stored under a
-// stripped key ("caf", "") are still found by their name after load.
+// stripped key ("caf cr me", "") move to their name's key on load, so each food is listed once.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/names-unicode.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
@@ -46,10 +46,12 @@ const it = o => ({ name: 'Item', portion: '1', kind: 'food', ml: 0, mult: 1, kca
       const savedOther = keepAsSaved({ id: 'e9', title: '味噌汁', items: [] }), savedSame = keepAsSaved({ id: 'e8', title: 'おにぎり', items: [] });
       S.saved = [{ id: 's2', title: '🍙', items: [] }];
       const savedEmoji = keepAsSaved({ id: 'e7', title: '🍜', items: [] });
-      const old = normFoods({ caf: { ...d, name: 'Café crème', portion: '1 cup', kcal: 120, updated: 1 }, '': { ...d, name: '親子丼', portion: '1', kcal: 650, updated: 1 } });
+      const old = normFoods({ 'caf cr me': { ...d, name: 'Café crème', portion: '1 cup', kcal: 120, updated: 1 }, '': { ...d, name: '親子丼', portion: '1', kcal: 650, updated: 1 } });
       return { keys, miso: [miso.kcal, !!miso.mine], emoji: [emoji.kcal, !!emoji.mine, emoji.portion], same: [same.kcal, !!same.mine], afterEmoji,
         savedOther, savedSame, savedEmoji, oldKeys: Object.keys(old).sort(), cafe: norm('Café crème'), caffe: norm('Starbucks caffè latte'),
-        ascii: norm('Greek yogurt, 2% (Fage)') };
+        ascii: norm('Greek yogurt, 2% (Fage)'),
+        pairs: [['दाल', 'दिल'], ['ข้าว', 'ขาว'], ['край', 'краи'], ['ёлка', 'елка']].map(([x, y]) => norm(x) !== norm(y) && !!norm(x)),
+        emojiKeys: [norm('☕️'), norm('❤️')], oldCount: Object.keys(old).length };
     }, [it({ name: 'おにぎり', portion: '1個', kcal: 250, protein: 6 }), it({ name: '味噌汁', portion: '1個', kcal: 40 }),
       it({ name: '🍙', portion: '1個', kcal: 180 }), it({})]);
 
@@ -61,8 +63,10 @@ const it = o => ({ name: 'Item', portion: '1', kind: 'food', ml: 0, mult: 1, kca
     ok(r.savedOther === true, 'a different non-Latin entry can still be saved for one tap');
     ok(r.savedSame === false, 'the same non-Latin title is still seen as already saved');
     ok(r.savedEmoji === true, 'an emoji-only title does not match another emoji-only title');
-    ok(r.oldKeys.includes('cafe creme') && r.oldKeys.includes('親子丼') && r.oldKeys.includes('caf') && r.oldKeys.includes(''),
-      `old stripped keys are kept and also found by name (got ${JSON.stringify(r.oldKeys)})`);
+    ok(JSON.stringify(r.oldKeys) === JSON.stringify(['cafe creme', '親子丼']) && r.oldCount === 2,
+      `foods under old stripped keys move to their name's key, each once (got ${JSON.stringify(r.oldKeys)})`);
+    ok(r.pairs.every(Boolean), `different words in Devanagari, Thai and Cyrillic stay different (got ${r.pairs})`);
+    ok(r.emojiKeys.every(k => k === ''), `emoji with a variation selector have no key (got ${JSON.stringify(r.emojiKeys)})`);
     ok(r.cafe === 'cafe creme' && r.caffe === 'starbucks caffe latte', `accents fold for search ("${r.cafe}", "${r.caffe}")`);
     ok(r.ascii === 'greek yogurt 2 fage', `plain English names normalize exactly as before ("${r.ascii}")`);
 
