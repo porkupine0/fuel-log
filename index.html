@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-QLuP/L4y9I03vQZK5RiJcq4evmi27fBH8ZI74koEetA=' https://www.gstatic.com https://apis.google.com;
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-8Ruv673GAXSuygqnXrEyHSm5F/MX1mN5OdDoX0yMtyQ=' https://www.gstatic.com https://apis.google.com;
   connect-src 'self' https://api.anthropic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;
   img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src https://meal-planning-a2cb7.firebaseapp.com;
   worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
@@ -296,7 +296,7 @@ label.primary,label.btn,label.linkish{cursor:pointer}
   vertical-align:2px;
   white-space:nowrap
 }
-.tag.tcheck{color:var(--beet)} .tag.exact{color:var(--good)} .tag.fail{color:var(--warn)}
+.tag.tcheck{color:var(--beet)} .tag.exact{color:var(--good)} .tag.fail{color:var(--warn)} .note.kcalchk{color:var(--warn)}
 .entry.pending .etitle{color:var(--muted)}
 @container (max-width:16rem){
   .entry{grid-template-columns:minmax(0,1fr) auto}
@@ -736,6 +736,12 @@ function overLoggedAll(items){
   return all.find(x => x.o.max) || all[0] || null;
 }
 // a nutrient or volume box (the manual numbers, the item editor): its own unit, k only for calories, volume converted to ml
+// A fraction in a nutrient box ("1/2" in Calories) was probably meant for the portion, so it asks once, as an oz amount under 2 does.
+const FRAC_RE = /\d\/\d|[½⅓⅔¼¾⅕⅖⅗⅘⅙⅚⅐⅛⅜⅝⅞⅑⅒]/;
+const fracTyped = (k, raw) => k !== 'ml' && FRAC_RE.test(amtText(raw));
+const FIELD_NAME = { kcal: 'Calories', protein: 'Protein', carbs: 'Carbs', fat: 'Fat', fiber: 'Fiber', sugar: 'Sugar', sodium: 'Sodium', caffeine: 'Caffeine' };
+const fracAsk = (k, raw, n) => `"${cutText(String(raw).trim(), 12)}" in ${FIELD_NAME[k] || k} logs ${fmt1(n)} ${k === 'kcal' ? 'cal' : NUTR_KIND[k] || ''}. ` +
+  'For part of a portion, type the numbers for what you ate.';
 const nutrIn = (k, text) => k === 'ml' ? amountIn(text, 'vol', 'ml') : amountIn(text, NUTR_KIND[k] || 'num');
 // how much of a drink counts toward water: roughly the water in it. Alcohol doesn't count.
 const DTYPES = [
@@ -775,6 +781,22 @@ function typedChecks(it, ml, abv, typed){
   return out;
 }
 const hydOf = dt => typeof dt === 'string' && Object.prototype.hasOwnProperty.call(HYD, dt) ? HYD[dt] : null; // 'constructor' isn't a drink type
+// plain water, however it was logged (a Water button, typed in Add food, read by Claude, or a drink of type water from an older version):
+// no calories, macros, sugar, caffeine or alcohol. It counts like the Water buttons: all of it toward water, and not as a drink.
+const ENERGY_KEYS = ['kcal', 'protein', 'carbs', 'fat', 'sugar', 'caffeine'];
+const plainWater = it => kindOf(it) === 'water' || kindOf(it) === 'drink' && (it.dtype === 'water' || it.dtype === 'sparkling') && !it.alcohol &&
+  ENERGY_KEYS.every(k => !(+it[k] > 0));
+// Claude's numbers checked against each other: calories against 4 per g of protein and carbs, 9 per g of fat and 7 per g of alcohol (14 g
+// per standard drink). Fiber counts 0 to 4 per g; the 20% (at least 25 cal) leaves room for sugar alcohols and rounding on small items.
+function energyOff(it){
+  if (kindOf(it) === 'water') return false;
+  const v = k => Math.max(0, +it[k] || 0), hi = 4 * (v('protein') + v('carbs')) + 9 * v('fat') + 7 * 14 * (it.alcohol ? v('std') : 0);
+  const lo = hi - 4 * Math.min(v('fiber'), v('carbs')), tol = Math.max(25, 0.2 * Math.max(v('kcal'), hi));
+  return v('kcal') > hi + tol || v('kcal') < lo - tol;
+}
+const kcalText = (it, label) => `Calories and macros don't add up — check ${label ? 'the label' : 'the numbers'}.`;
+// an entry shown or exported as exact: marked exact, with no item whose calories and macros don't add up
+const isExact = e => !!e.exact && !(e.items || []).some(it => it && it.kcalCheck);
 // Sources for DRINKS (label = brand nutrition label; FDC = USDA FoodData Central):
 // Coffee: FDC brewed coffee, 355 g (95 mg caffeine per 8 oz). Tea: FDC black tea brewed, caffeine mid-range of 40 to 70 mg per 12 oz.
 // Latte: FDC whole milk (about 9 oz) plus espresso, rounded up; varies by shop. Protein shake: Premier Protein 11 fl oz label.
@@ -1432,7 +1454,7 @@ function normItem(it){
   if ('mult' in c && !(typeof c.mult === 'number' && c.mult > 0 && c.mult <= MM)){ const m = Math.min(MM, toNum(c.mult)); if (m > 0) c.mult = m; else delete c.mult; }
   if (typeof c.name !== 'string') c.name = typeof c.name === 'number' ? String(c.name) : 'Item';
   fixText(c, ['portion', 'dtype']);
-  fixFlags(c, ['alcohol', 'exact', 'mine']);
+  fixFlags(c, ['alcohol', 'exact', 'mine', 'kcalCheck']);
   if ('est' in c && !(Array.isArray(c.est) && c.est.every(x => typeof x === 'string'))){
     const est = Array.isArray(c.est) ? c.est.filter(x => typeof x === 'string') : [];
     if (est.length) c.est = est; else delete c.est;
@@ -1495,11 +1517,11 @@ function sumItems(items){
     if (!isObj(it)) continue;
     const x = eff(it);
     for (const k of NUTR) t[k] += x[k];
-    const h = hydration(it);
+    const pw = plainWater(it), h = pw ? x.ml : hydration(it);
     t.water += h;
-    if (kindOf(it) === 'water') t.plain += h; else t.fromDrinks += h;
+    if (pw) t.plain += h; else t.fromDrinks += h;
     const m = +it.mult > 0 ? +it.mult : 1;
-    if (kindOf(it) === 'drink'){ t.drinks += m; if (it.alcohol){ t.alc += m; t.std += x.std; } }
+    if (kindOf(it) === 'drink' && !pw){ t.drinks += m; if (it.alcohol){ t.alc += m; t.std += x.std; } }
   }
   return t;
 }
@@ -1509,7 +1531,7 @@ function dayTotals(date){
     if (e.status) continue;
     const x = sumItems(e.items);
     for (const k of Object.keys(x)) t[k] += x[k];
-    if (e.type !== 'water') t.n++;
+    if (e.type !== 'water' && !(e.items.length && e.items.every(it => isObj(it) && plainWater(it)))) t.n++;
     // last night's hours (see lastNight) belong to the night before, so an entry then never flags its own (new) day as caffeine after the cutoff
     if (x.caffeine > 0){ t.lastCaf = Math.max(t.lastCaf, e.t); if (afterCutoff(e.t) && !lastNight(e.t)) t.lateCaf = true; }
   }
@@ -1573,6 +1595,10 @@ const MEAL_SCHEMA = { type: 'object', additionalProperties: false, required: ['t
     note: { type: 'string' }
   }
   };
+// a typed description too vague to estimate well may come back with one question instead of numbers (live reads only; see readMeal)
+const ASK = { type: 'object', additionalProperties: false, required: ['question', 'options'],
+  properties: { question: { type: 'string' }, options: { type: 'array', items: { type: 'string' } } } };
+const ASK_SCHEMA = { ...MEAL_SCHEMA, properties: { ...MEAL_SCHEMA.properties, ask: ASK } };
 const FIX_ITEM = { ...ITEM, required: [...ITEM.required, 'from', 'unchanged'], properties: { ...ITEM.properties, from: { type: 'integer' }, unchanged: { type: 'boolean' } } };
 const FIX_SCHEMA = { ...MEAL_SCHEMA, properties: { ...MEAL_SCHEMA.properties, items: { type: 'array', items: FIX_ITEM } } };
 const EST_FIELDS = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'caffeine', 'ml'];
@@ -1732,7 +1758,10 @@ function clip(v, n){
 }
 function cleanItem(raw, exact){
   const it = raw && typeof raw === 'object' ? raw : {};
-  const kind = kindOf(it);
+  // plain water read any way logs as water, like the Water buttons; "water" with calories (coconut, tonic) is a drink, so nothing is lost
+  const none = ['kcal', 'protein', 'carbs', 'fat', 'sugar', 'caffeine_mg'].every(k => !(num(it[k]) > 0)) && it.alcohol !== true && !(num(it.std_drinks) > 0);
+  const wet = it.kind === 'drink' || it.kind === 'water', named = it.drink_type === 'water' || it.drink_type === 'sparkling';
+  const kind = wet && named && none ? 'water' : it.kind === 'water' && !none ? 'drink' : kindOf(it);
   const nm = (v, n) => clip(v, n);
   const dt = kind === 'drink' ? (hydOf(it.drink_type) != null ? it.drink_type : 'other') : kind === 'water' ? (it.drink_type === 'sparkling' ? 'sparkling' : 'water') : undefined;
   const alcohol = kind === 'drink' && (it.alcohol === true || hydOf(dt) === 0);
@@ -1742,6 +1771,7 @@ function cleanItem(raw, exact){
     fiber: round1(num(it.fiber)), sugar: round1(num(it.sugar)), sodium: Math.round(num(it.sodium_mg)), mult: 1 };
   for (const k of ITEM_NUM) o[k] = Math.min(o[k], NUM_MAX[k]);
   if (dt) o.dtype = dt;
+  if (energyOff(o)) o.kcalCheck = true;
   return o;
 }
 // saved "your numbers" are for one portion: use them only when Claude's portion is that same portion; otherwise Claude's own (already scaled) numbers stay
@@ -1750,6 +1780,7 @@ function applyMine(items){
     const key = norm(it.name), f = key ? S.foods[key] : null;
     if (!f || norm(f.portion) !== norm(it.portion)) return it;
     const o = { ...it, portion: f.portion || it.portion, mine: true };
+    delete o.kcalCheck;
     for (const k of NUTR) o[k] = +f[k] || 0;
     if (f.kind) o.kind = f.kind;
     if (f.ml) o.ml = f.ml;
@@ -1769,7 +1800,16 @@ function cleanMeal(r, noMine){
 const typeOf = items => items.length && items.every(it => kindOf(it) === 'water') ? 'water' : items.length && items.every(it => kindOf(it) !== 'food') ? 'drink' : 'meal';
 
 // the reads
-async function readMeal({ blob, text, caption, signal }){
+// mayAsk: a description typed and read now may get one question back (never a photo, label, queued read or an answer to a question).
+// guess: they chose "Just estimate".
+const ASK_TEXT = `\nIf the description names a single food too vaguely to estimate within about a third (no size, kind, filling or place, like "a ` +
+  `sandwich", "a bowl of pasta", "pizza" or "a burrito"), you may instead return no items and an "ask": one short question (at most 60 characters) ` +
+  `about what changes the calories most (size, restaurant or main filling) and 2 to 4 short answers to tap (at most 25 characters each). Never ` +
+  `ask when it gives an amount, a size, a brand or a chain's menu item (like "1 medium banana", "12 oz can of Coca-Cola" or "Chipotle chicken ` +
+  `burrito bowl"), or lists several foods: estimate those and leave "ask" out.`;
+const GUESS_TEXT = '\nThey want your best estimate without more detail: assume a typical US portion and say what you assumed in the note.';
+async function readMeal({ blob, text, caption, signal, mayAsk, guess }){
+  const asking = !!mayAsk && !blob;
   const intro = blob ? 'Look at this photo of something the person is about to eat or drink. It may show several items.' :
     `The person describes what they ate or drank: "${cutText(String(text), 2500)}"`;
   const content = [...(blob ? await imageBlocks([blob]) : []), { type: 'text', text: `${intro}${caption ? `\nTheir caption for it: "${cutText(caption, 300)}"` : ''}${foodHints()}
@@ -1777,9 +1817,13 @@ List each separate food or drink as its own item (a dish made of several ingredi
   `amount actually served. If they say how much of it they ate or drank (like half, or all but the crust), give the numbers for just that amount ` +
   `and say so in the portion. Give a short title (at most 40 characters), a one-sentence description, how confident you are, and a short note ` +
   `naming the biggest uncertainty (such as hidden oil, butter, dressing or portion size) in one or two short sentences, or an empty note. If there's no food or drink, return no ` +
-  `items and say why in the note.` }];
+  `items and say why in the note.${asking ? ASK_TEXT : guess && !blob ? GUESS_TEXT : ''}` }];
+  const r = await ask({ content, schema: asking ? ASK_SCHEMA : MEAL_SCHEMA, effort: 'medium', signal });
   // when they say they ate only part of it, Claude's numbers are already for that part: saved full-portion numbers must not replace them
-  return cleanMeal(await ask({ content, schema: MEAL_SCHEMA, effort: 'medium', signal }), PARTIAL_RE.test(`${caption || ''} ${blob ? '' : text || ''}`));
+  const m = cleanMeal(r, PARTIAL_RE.test(`${caption || ''} ${blob ? '' : text || ''}`)), q = asking && r && isObj(r.ask) ? r.ask : null;
+  const opts = q && Array.isArray(q.options) ? [...new Set(q.options.map(o => clip(o, 40)).filter(Boolean))].slice(0, 4) : [];
+  if (q && !m.items.length && clip(q.question, 120) && opts.length >= 2) m.ask = { question: clip(q.question, 120), options: opts };
+  return m;
 }
 async function readLabel({ blob, caption, signal }){
   const content = [...await imageBlocks([blob]), {
@@ -1797,7 +1841,7 @@ async function readLabel({ blob, caption, signal }){
   const item = cleanItem(r.per_serving, true);
   if (r.serving_size) item.portion = clip(r.serving_size, 60);
   item.name = clip(r.name || item.name, 80) || 'Packaged food';
-  item.exact = true;
+  item.exact = !item.kcalCheck;
   const src = ['printed', 'known'].includes(r.caffeine_source) ? r.caffeine_source : 'none';
   if (src === 'none') item.caffeine = 0;
   const est = EST_FIELDS.filter(k => k !== 'caffeine' && Array.isArray(r.estimated) && r.estimated.includes(k) && (k !== 'ml' || kindOf(item) !== 'food'));
@@ -1846,7 +1890,7 @@ async function fixMeal(draft, words, signal){
     kept++; return old;
   });
   const allKept = kept === items.length;
-  m.items = draft.exact && !allKept ? items.map(it => draft.items.includes(it) && !it.exact ? { ...it, exact: true } : it) : items;
+  m.items = draft.exact && !allKept ? items.map(it => draft.items.includes(it) && !it.exact && !it.kcalCheck ? { ...it, exact: true } : it) : items;
   m.allKept = allKept;
   return m;
 }
@@ -2024,7 +2068,7 @@ async function readQueue(){
         desc: result.serving ? `${result.serving} per serving${result.perContainer ? `, ${plural(result.perContainer, 'serving')} per container` :
           ''}` : '',
         items: [result.item],
-        exact: true,
+        exact: !result.item.kcalCheck,
         reviewed: false,
         note: [one, result.note, estText(result.item)].filter(Boolean).join(' ')
       });
@@ -2088,7 +2132,8 @@ function moveToToday(id){
   toast(`Moved ${prev.title} to today`, () => { if (findEntry(id)) putEntry(id, prev, from); });
 }
 // One tap, Recent, Repeat, copies and the coach's picks log in one tap, so they get the one check on logged amounts here: over a max
-// it's refused; over a warn level the first tap asks and a second tap of the same button within 10 seconds logs it. True when it can be logged.
+// it's refused; over a warn level the first tap asks and a second tap of the same button within 10 seconds logs it. True when it can be logged,
+// 'again' when it is logged past the question: then it is never marked exact (unexact).
 // Tapped in a sheet (forId: the button), the message is that sheet's error, so a screen reader hears it there; elsewhere it's a toast.
 let tapAsk = null;
 function tapCheck(items, key, forId){
@@ -2096,10 +2141,11 @@ function tapCheck(items, key, forId){
   if (!big) return true;
   const say = msg => { const R = S.sheet; if (R && forId){ setErr(R, msg, forId, R.kind === 'edit' ? 'bigMsg' : 'error'); renderSheet(); } else toast(msg); };
   if (big.o.max){ say(`Not added. ${loggedMax(big.it, big.o)}`); return false; }
-  if (tapAsk && tapAsk.key === key && Date.now() - tapAsk.at < 10000){ tapAsk = null; return true; }
+  if (tapAsk && tapAsk.key === key && Date.now() - tapAsk.at < 10000){ tapAsk = null; return 'again'; }
   const btn = S.sheet && forId && document.getElementById(forId), again = btn ? `${btn.textContent.trim()} once more` : 'it again';
   tapAsk = { key, at: Date.now() }; say(`${loggedAsk(big.it, big.o)} Tap ${again} to log it.`); return false;
 }
+const unexact = (e, ok) => { if (ok === 'again') e.exact = false; return e; };
 function removeEntry(id){
   const f = findEntry(id); if (!f) return;
   const d = S.days.get(f.date);
@@ -2162,7 +2208,7 @@ function copyEntryTo(date, src, meal){
     desc: src.desc || '',
     caption: src.caption || '',
     src: src.src === 'label' || src.src === 'manual' ? src.src : 'recent',
-    exact: !!src.exact,
+    exact: isExact(src),
     reviewed: true,
     meal: m
   });
@@ -2172,7 +2218,7 @@ function copyEntryTo(date, src, meal){
 function keepAsSaved(e){
   if (S.saved.some(m => m.from === e.id || (norm(e.title) && norm(m.title) === norm(e.title)))) return false;
   if (S.saved.length >= 60){ toast('You have 60 one-tap meals. Remove one in Settings first.'); return false; }
-  S.saved = [...S.saved, { id: newId(), from: e.id, title: e.title, type: e.type, desc: e.desc || '', exact: !!e.exact, items: clone(e.items) }];
+  S.saved = [...S.saved, { id: newId(), from: e.id, title: e.title, type: e.type, desc: e.desc || '', exact: isExact(e), items: clone(e.items) }];
   saveKV('saved', S.saved);
   return true;
 }
@@ -2421,7 +2467,7 @@ function factsLabel(t, g){
       `, after your ${cutoffText()} cutoff` : ''}` : `Cutoff for good sleep: ${cutoffText()}`) : ''}
     <div class="frow"><span><b>Drinks</b> <span class="num">${drinks}</span></span></div>
     <div class="rule-s"></div>
-    <p class="foot">Photo and description numbers are estimates. Label and typed numbers are exact. Adjust a portion when it looks off.</p>
+    <p class="foot">Photo and description numbers are estimates. Label and typed numbers are exact unless the entry says otherwise. Adjust a portion when it looks off.</p>
   </section>`;
 }
 function entryRow(e){
@@ -2437,11 +2483,11 @@ function entryRow(e){
   if (e.status === 'failed') return `<button type="button" class="entry pending" data-act="open" data-id="${esc(e.id)}" id="e-${esc(e.id)}">` +
     `<span class="etime num">${timeLabel(e.t)}</span><span class="etitle">${esc(e.title)}<span class="tag fail">not read</span></span>` +
     `<span class="ekcal">!</span><span class="emac">${esc(e.error || "Couldn't read this.")} Tap for options.</span></button>`;
-  const tags = [];
+  const tags = [], off = e.items.some(it => it && it.kcalCheck), est = e.src === 'photo' || e.src === 'text' || e.items.some(it => Array.isArray(it.est) && it.est.length);
   if (e.reviewed === false) tags.push('<span class="tag tcheck">check</span>');
-  else if (e.exact) tags.push('<span class="tag exact">exact</span>');
-  else if (e.src === 'supperboard') tags.push('<span class="tag">Supper Board</span>');
-  else if (e.src === 'photo' || e.src === 'text' || e.items.some(it => Array.isArray(it.est) && it.est.length)) tags.push('<span class="tag">estimate</span>');
+  if (off) tags.push('<span class="tag fail">numbers off</span>');
+  else if (e.reviewed !== false) tags.push(isExact(e) ? '<span class="tag exact">exact</span>' : e.src === 'supperboard' ? '<span class="tag">Supper Board</span>' :
+    est ? '<span class="tag">estimate</span>' : '');
   const extra = [];
   if (x.caffeine) extra.push(`${fmt(x.caffeine)} mg caffeine`);
   if (x.std) extra.push(`${fmt1(x.std)} standard ${x.std === 1 ? 'drink' : 'drinks'}`);
@@ -3120,6 +3166,7 @@ function itemRow(it, i, R){
     <div class="ihead"><span class="iname">${kindTag ? `<span class="kind">${kindTag}</span>` : ''}${esc(it.name)}${it.mine ?
       '<span class="mine">your numbers</span>' : ''}</span><span class="ikcal num" id="ik-${i}">${fmt(x.kcal)}</span></div>
     <div class="isub num" id="is-${i}">${sub}</div>
+    ${it.kcalCheck ? `<div class="note kcalchk" id="ic-${i}">${esc(kcalText(it, R.draft && R.draft.src === 'label'))}</div>` : ''}
     ${estText(it) ? `<div class="note" id="ie-${i}">${esc(estText(it))}</div>` : ''}
     <div class="note mhint" id="mh-${i}">Scales what you logged</div>
     <div class="iact">
@@ -3239,6 +3286,7 @@ function fieldErr(t, on){
   if (e){ if (on) e.textContent = nutrCheck(t.dataset.f, t.value.trim()).err || 'Not a number. Try 12 or 1/2.'; else e.remove(); }
 }
 // an item's numbers and size, to tell which items an edit changed
+const FRAC = new WeakMap(); // an editor item's number fields typed as a fraction: { field: text }
 const amtSig = it => JSON.stringify([...ITEM_NUM.map(k => +it[k] || 0), +it.mult > 0 ? +it.mult : 1]);
 function saveEdit(){
   const R = S.sheet, d = R.draft;
@@ -3246,11 +3294,15 @@ function saveEdit(){
   const bad = [...document.querySelectorAll('#sheet input[data-f]')].filter(t => t.dataset.f !== 'name' && t.dataset.f !== 'portion' && t.dataset.f !== 'remember' && numBad(t));
   if (bad.length){ bad.forEach(t => fieldErr(t, true)); bad[0].focus(); toast("One of the numbers can't be read. Fix it first."); return; }
   // what this sheet set (a new entry's items; an open entry's items whose numbers or size changed) gets the one check on logged amounts
-  const big = overLoggedAll(d.items.filter(it => R.isNew || !(R.orig || []).includes(amtSig(it)))), sig = JSON.stringify(d.items.map(amtSig));
+  const big = overLoggedAll(d.items.filter(it => R.isNew || !(R.orig || []).includes(amtSig(it))));
+  const fr = d.items.flatMap(it => Object.entries(FRAC.get(it) || {}).map(([f, raw]) => fracAsk(f, raw, +it[f] || 0)));
+  const sig = JSON.stringify([d.items.map(amtSig), fr]), asked = !!big || fr.length > 0; // asked: saved past a question, so not exact
   if (big && big.o.max){ R.bigOk = ''; setErr(R, loggedMax(big.it, big.o), 'saveEdit', 'bigMsg'); renderSheet(); return; }
-  if (big && R.bigOk !== sig){
-    R.bigOk = sig; setErr(R, `${loggedAsk(big.it, big.o)} Tap ${R.isNew ? 'Add again to log' : 'Save again to keep'} it.`, 'saveEdit', 'bigMsg'); renderSheet(); return;
+  if (asked && R.bigOk !== sig){
+    R.bigOk = sig; setErr(R, `${[...fr, big ? loggedAsk(big.it, big.o) : ''].filter(Boolean).join(' ')} Tap ${R.isNew ? 'Add again to log' :
+      'Save again to keep'} it.`, 'saveEdit', 'bigMsg'); renderSheet(); return;
   }
+  const exact = !!d.exact && !asked && !d.items.some(it => it.kcalCheck);
   const items = d.items.map(it => { const o = { ...it }; delete o.edited; delete o.remember; return o; });
   const foodsBack = foodsSnapshot(d.items), learned = learnFrom(d.items);
   const type = typeOf(items), title = (d.title || '').trim() || items[0].name;
@@ -3270,7 +3322,7 @@ function saveEdit(){
       caption: (d.caption || '').trim(),
       items,
       src: d.src,
-      exact: !!d.exact,
+      exact,
       reviewed: true,
       confidence: d.confidence,
       note: d.note
@@ -3293,7 +3345,7 @@ function saveEdit(){
   // fall-back night 1:30 is two times), so changing a number never moves it
   const kept = (!isKey(R.date) || R.date === R.date0) && (!/^\d{1,2}:\d{2}/.test(R.time || '') || R.time === R.time0) && goodT(f.e.t);
   if (kept){ date = f.date; when.setTime(f.e.t); }
-  const e = { ...f.e, t: when.getTime(), type, title, desc: d.desc, caption: (d.caption || '').trim(), items, reviewed: true, exact: !!d.exact, note: d.note, confidence: d.confidence };
+  const e = { ...f.e, t: when.getTime(), type, title, desc: d.desc, caption: (d.caption || '').trim(), items, reviewed: true, exact, note: d.note, confidence: d.confidence };
   if (type === 'meal') e.meal = d.meal; else delete e.meal;
   const prev = f.e, from = f.date;
   putEntry(e.id, e, date);
@@ -3325,6 +3377,7 @@ function labelSheet(R){
     <p class="desc num">Per serving${R.serving ? ` (${esc(R.serving)})` : ''}: ${fmt(R.item.kcal)} cal · P ${fmt1(R.item.protein)} g · ` +
       `C ${fmt1(R.item.carbs)} g · F ${fmt1(R.item.fat)} g${R.perContainer ? ` · ${plural(R.perContainer, 'serving')} per container` : ''}</p>
     ${R.note ? `<p class="hint">${esc(R.note)}</p>` : ''}
+    ${R.item.kcalCheck ? `<p class="note kcalchk" id="lb-chk">${esc(kcalText(R.item, true))}</p>` : ''}
     ${estText(R.item) ? `<p class="note" id="lb-est">${esc(estText(R.item))}</p>` : ''}
     <div class="fld"><span>How many servings?</span><div class="chips">${opts.map(v =>
       `<button type="button" class="chip" data-act="servings" data-v="${v}" aria-pressed="${same(R.servings, v)}" id="sv-n-${String(v).replace('.',
@@ -3373,6 +3426,14 @@ function describeSheet(R){
       ${R.sb ? '' : S.apiKey ? `<button type="button" class="linkish" data-act="aiMode" id="mn-ai">Describe it instead</button>` :
         `<p class="note">With your Claude API key, you can describe food in words instead.</p>`}`;
   }
+  if (R.ask) return `${head('One question')}
+    <p class="desc" id="ds-said">“${esc(R.text)}”</p>
+    <div class="fld" role="group" aria-labelledby="ds-q"><span id="ds-q">${esc(R.ask.question)}</span><div class="chips">${R.ask.options.map((o, k) =>
+      `<button type="button" class="chip" data-act="askPick" data-i="${k}" id="ds-opt-${k}"${k ? '' : ' data-autofocus'}>${esc(o)}</button>`).join('')}</div></div>
+    ${errP(R.error, R.errorFor)}${swapNote(R)}
+    <button type="button" class="btn" data-act="askGuess" id="ds-guess">Just estimate</button>
+    <button type="button" class="linkish" data-act="askEdit" id="ds-edit">Change the description</button>
+    <button type="button" class="linkish" data-act="manualMode" id="ds-manual">Enter the numbers myself</button>`;
   return `${head('Describe it')}
     <label class="fld" for="ds-text"><span>What did you eat or drink?</span><textarea id="ds-text" data-bind="text" maxlength="800" ` +
       `placeholder="e.g. Two scrambled eggs, wheat toast with butter, and a large black coffee" data-autofocus>${esc(R.text)}</textarea></label>
@@ -3597,7 +3658,7 @@ Suggest 4 snacks that fit what's left and suit the time of day. Put foods this p
 // ===================================================================
 // reading a new photo or description (quick snap off, or labels)
 // ===================================================================
-async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces }){
+async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces, mayAsk, guess, asked }){
   const fresh = !date;
   date = date || S.date;
   const url = blob ? URL.createObjectURL(blob) : null;
@@ -3637,12 +3698,14 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces 
         deleted: true
       }));
     } else {
-      const r = await readMeal({ blob, text, caption, signal: readCtl.signal });
+      const r = await readMeal({ blob, text, caption, signal: readCtl.signal, mayAsk: !!mayAsk && !blob && !sb, guess });
       if (url) URL.revokeObjectURL(url);
       stopTicker(); readCtl = null;
+      // too vague: one question, then the answer (or "Just estimate") is read once more with no question allowed
+      if (r.ask && !blob && !sb){ openSheet(Object.assign(describeAgain({ text, caption, date, t, meal, replaces, asked }, ''), { ask: r.ask, asked: true })); return; }
       if (!r.items.length){
         if (sb) return sbBack(sb, r.note || "Couldn't find food in that.");
-        openSheet(describeAgain({ text, caption, date, t, meal, replaces }, r.note || 'No food or drink found. Describe it instead?'));
+        openSheet(describeAgain({ text, caption, date, t, meal, replaces, asked }, r.note || 'No food or drink found. Describe it instead?'));
         return;
       }
       if (sb) r.title = sb.p.name;
@@ -3657,7 +3720,7 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces 
       closeSheet();
       // Stop: nothing is added, but the photo (deleted otherwise) or the words can come back
       if (blob) toast("Stopped. The photo wasn't added.", () => queueRead({ kind: 'photo', mode: mode || 'meal', blob, caption, date, t, meal }));
-      else toast('Stopped', () => { if (S.sheet) closeSheet(); openSheet(describeAgain({ text, caption, date, t, meal, replaces }, '')); });
+      else toast('Stopped', () => { if (S.sheet) closeSheet(); openSheet(describeAgain({ text, caption, date, t, meal, replaces, asked }, '')); });
       return;
     }
     if (e && retryable(e)){
@@ -3675,12 +3738,12 @@ async function readNow({ blob, text, caption, mode, date, t, meal, sb, replaces 
       if (id) openSheet({ kind: 'failed', id }); else toast(errText(err, rctx));
       return;
     }
-    openSheet(describeAgain({ text, caption, date, t, meal, replaces }, errText(err, rctx)));
+    openSheet(describeAgain({ text, caption, date, t, meal, replaces, asked }, errText(err, rctx)));
   }
 }
 // the describe sheet again after a description couldn't be read: the text, and the day, time and meal it was for, are kept
-function describeAgain({ text, caption, date, t, meal, replaces }, error){
-  const R = { kind: 'describe', mode: 'ai', text: text || caption || '', error, meal: meal || mealFor(new Date()), manual: {} };
+function describeAgain({ text, caption, date, t, meal, replaces, asked }, error){
+  const R = { kind: 'describe', mode: 'ai', text: text || caption || '', error, meal: meal || mealFor(new Date()), manual: {}, asked: !!asked };
   return replaces || t ? Object.assign(R, { date, t, replaces }) : R;
 }
 async function onPhoto(file, mode){
@@ -3727,6 +3790,7 @@ function photoSheet(R){
       `<button type="button" class="chip" data-act="phMeal" data-v="${k}" aria-pressed="${R.meal === k}" ` +
       `id="pm-${k}">${l}</button>`).join('')}</div></div>
     <label class="fld" for="ph-time"><span>Time</span><input id="ph-time" type="time" data-bind="time" value="${esc(R.time)}"></label>
+    ${S.apiKey ? '' : `<p class="note" id="ph-nokey">No Claude API key yet, so it'll be saved now and read once you add your key in Settings.</p>`}
     <button type="button" class="primary" data-act="phAdd" id="ph-add">${later ? `Add to ${esc(dayWord(R.date))}` : 'Read it'}</button>
     <button type="button" class="linkish" data-act="phLabel" id="ph-label">It's a nutrition label</button>
     <p class="note">The photo is deleted as soon as it's read.${navigator.onLine === false ? " You're offline, so it'll be read when you're back online." : ''}</p>`;
@@ -3919,7 +3983,7 @@ function csvEntries(){
       rows.push([k, hhmm(e.t), e.type === 'meal' ? MEAL_NAME[e.meal || 'snack'] : e.type === 'drink' ? 'Drinks' : 'Water', e.title, it.name, it.portion, Math.round((it.mult || 1) * 100) / 100,
         Math.round(x.kcal), csv1(x.protein), csv1(x.carbs), csv1(x.fat), csv1(x.fiber), csv1(x.sugar),
           Math.round(x.sodium), Math.round(x.caffeine), Math.round(x.ml), Math.round(hydration(it)), Math.round(x.std * 10) / 10, e.src || '',
-          e.exact ? 'yes' : 'no', e.caption || '']);
+          isExact(e) ? 'yes' : 'no', e.caption || '']);
     }
   }
   return csvText(rows);
@@ -4630,22 +4694,23 @@ document.addEventListener('click', ev => {
       break;
     }
     case 'addSaved': {
-      const m = S.saved.find(x => x.id === b.dataset.id); if (!m || !tapCheck(m.items, 'sv' + m.id)) break;
-      const from = m.from && findEntry(m.from), e = copyEntryTo(S.date, { ...m, meal: from ? from.e.meal : '', src: 'saved' }); e.src = 'saved'; addTap(S.date, e); break;
+      const m = S.saved.find(x => x.id === b.dataset.id), ok = m && tapCheck(m.items, 'sv' + m.id); if (!ok) break;
+      const from = m.from && findEntry(m.from), e = copyEntryTo(S.date, { ...m, meal: from ? from.e.meal : '', src: 'saved' }); e.src = 'saved';
+      addTap(S.date, unexact(e, ok)); break;
     }
-    case 'addRecent': { const f = findEntry(b.dataset.id); if (f && tapCheck(f.e.items, 'rc' + f.e.id)) addTap(S.date, copyEntryTo(S.date, f.e)); break; }
+    case 'addRecent': { const f = findEntry(b.dataset.id), ok = f && tapCheck(f.e.items, 'rc' + f.e.id); if (ok) addTap(S.date, unexact(copyEntryTo(S.date, f.e), ok)); break; }
     case 'repeat': {
       if (lateTap(S.date)){ render(); break; } // not offered in last night's hours, when yesterday's meal is still tonight's
       const slot = b.dataset.v, y = shiftKey(S.date, -1), list = entriesOf(y).filter(e => e.type === 'meal' && e.meal === slot && !e.status && e.items.length);
-      if (!tapCheck(list.flatMap(e => e.items), 'rp' + slot)) break;
-      const added = list.map(e => { const c = copyEntryTo(S.date, e, slot); dayOf(S.date).entries.push(c); return c; });
+      const ok = tapCheck(list.flatMap(e => e.items), 'rp' + slot); if (!ok) break;
+      const added = list.map(e => { const c = unexact(copyEntryTo(S.date, e, slot), ok); dayOf(S.date).entries.push(c); return c; });
       dayOf(S.date).entries.sort((a, z) => a.t - z.t); saveDay(S.date); render();
       toast(`Added yesterday's ${MEAL_NAME[slot].toLowerCase()}`, () => added.forEach(e => removeEntry(e.id)));
       break;
     }
     case 'describe': openSheet(lateStart({ kind: 'describe', mode: S.apiKey ? 'ai' : 'manual', text: '', error: '', meal: mealFor(new Date()), manual: {} })); break;
     case 'manualMode': R.mode = 'manual'; R.error = ''; renderSheet(true); break;
-    case 'aiMode': R.mode = 'ai'; R.error = ''; renderSheet(true); break;
+    case 'aiMode': R.mode = 'ai'; R.error = ''; R.ask = null; renderSheet(true); break;
     case 'manualMeal': R.meal = b.dataset.v; R.mealSet = true; renderSheet(); break;
     case 'lateDay':
       R.date = b.dataset.v;
@@ -4670,8 +4735,14 @@ document.addEventListener('click', ev => {
         });
         break;
       }
-      readNow({ text, caption: '', mode: 'meal', ...at, replaces: old }); break;
+      readNow({ text, caption: '', mode: 'meal', ...at, replaces: old, mayAsk: !R.asked, asked: R.asked }); break;
     }
+    case 'askPick': case 'askGuess': {
+      const q = R.ask, text = (R.text || '').trim(), o = q && act === 'askPick' ? q.options[i] : null; if (!q || !text || (act === 'askPick' && !o)) break;
+      const at = { date: R.date, t: R.t, meal: R.t || R.replaces ? R.meal : '', replaces: R.replaces, asked: true };
+      readNow(o ? { text: `${text}\n${q.question} ${o}`, caption: '', mode: 'meal', ...at } : { text, caption: '', mode: 'meal', ...at, guess: true }); break;
+    }
+    case 'askEdit': R.ask = null; R.error = ''; renderSheet(true); break;
     case 'manualUse':
       if (!R.use) break;
       R.manual.kcal = String(R.use.kcal); if (R.use.carbs) R.manual.carbs = String(R.use.carbs);
@@ -4705,15 +4776,17 @@ document.addEventListener('click', ev => {
       if (drink) it.dtype = abv ? 'other' : m.dtype || dtypeGuess(it.name);
       if (abv){ it.alcohol = true; it.std = Math.round(ml * abv / 100 * 0.789 / 14 * 100) / 100; }
       for (const k of NUTR) it[k] = n(k);
+      if (drink && !abv && it.dtype === 'water' && plainWater(it)) it.kind = 'water'; // plain water logs like the Water buttons
       const huge = overLogged(it); if (huge && huge.max){ setErr(R, loggedMax(it, huge), manualBigField(huge)); renderSheet(); break; }
       const why = typedChecks(it, ml, abv, k => !!String(m[k] || '').trim()), sig = JSON.stringify([ml, abv, ...ITEM_NUM.map(k => it[k])]);
+      why.text.unshift(...NUTR.filter(k => fracTyped(k, m[k] || '')).map(k => fracAsk(k, m[k], it[k])));
       if (use) it.est = use.est; // "Use N cal" is an estimate: the entry isn't exact and the item says which numbers were estimated
       if (why.text.length && R.confirmOk !== sig && !use){
         R.confirmOk = sig; R.use = why.use; setErr(R, `${why.text.join(' ')} Tap Add again to log it${why.use ? ' as typed' : ''}.`, 'mn-add'); renderSheet(); break;
       }
       const date = R.sb ? R.sb.date : R.date || S.date, sb = R.sb, old = R.replaces;
-      const e = makeEntry(date, drink ? 'drink' : 'meal', [it], { title: cutText(it.name, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual',
-        exact: !sb && !use, reviewed: true });
+      const e = makeEntry(date, it.kind === 'water' ? 'water' : drink ? 'drink' : 'meal', [it], { title: cutText(it.name, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual',
+        exact: !sb && !use && !why.text.length, reviewed: true }); // a question it was logged past: not exact
       if (use) e.note = use.note;
       if (drink) delete e.meal;
       if (R.t) e.t = R.t;
@@ -4884,9 +4957,13 @@ document.addEventListener('click', ev => {
     case 'keepEntry': { const f = findEntry(R.entryId); if (f && keepAsSaved(f.e)){ toast(`${f.e.title} is now a one-tap meal`); renderSheet(); } break; }
     case 'copyToday': {
       const f = findEntry(R.entryId);
-      if (f && tapCheck(f.e.items, 'cp' + f.e.id, 'copyToday')){ closeSheet(); const c = copyEntryTo(todayKey(), f.e); S.date = todayKey(); addTap(todayKey(), c); } break;
+      const ok = f && tapCheck(f.e.items, 'cp' + f.e.id, 'copyToday');
+      if (ok){ closeSheet(); const c = unexact(copyEntryTo(todayKey(), f.e), ok); S.date = todayKey(); addTap(todayKey(), c); } break;
     }
-    case 'copyAgain': { const f = findEntry(R.entryId); if (f && tapCheck(f.e.items, 'ca' + f.e.id, 'copyAgain')){ closeSheet(); addTap(f.date, copyEntryTo(f.date, f.e, f.e.meal)); } break; }
+    case 'copyAgain': {
+      const f = findEntry(R.entryId), ok = f && tapCheck(f.e.items, 'ca' + f.e.id, 'copyAgain');
+      if (ok){ closeSheet(); addTap(f.date, unexact(copyEntryTo(f.date, f.e, f.e.meal), ok)); } break;
+    }
     case 'delEntry': {
       if (!R.confirmDel){ R.confirmDel = true; renderSheet(); break; }
       const f = findEntry(R.entryId); closeSheet();
@@ -4912,7 +4989,7 @@ document.addEventListener('click', ev => {
         desc: R.serving ? `${R.serving} per serving` : '',
         caption: R.caption || '',
         src: 'label',
-        exact: true,
+        exact: !big && !it.kcalCheck, // big here: logged past "That's a lot"
         reviewed: true
       });
       if (e.type === 'meal') e.meal = R.meal;
@@ -5173,9 +5250,11 @@ document.addEventListener('input', ev => {
     if (f === 'name' || f === 'portion') it[f] = t.value;
     else {
       const raw = t.value.trim(), v = raw ? nutrCheck(f, raw).n : 0; if (isNaN(v)) return;
+      const fr = FRAC.get(it) || {}; if (fracTyped(f, raw)) fr[f] = raw; else delete fr[f]; FRAC.set(it, fr);
       if (f === 'ml') mlChanged(it, t.dataset.i, v);
       it[f] = v; fieldErr(t, false); R.bigMsg = '';
       if (Array.isArray(it.est)){ it.est = it.est.filter(k => k !== f); if (!it.est.length) delete it.est; }
+      if (it.kcalCheck && !energyOff(it)){ delete it.kcalCheck; const c = $('#ic-' + t.dataset.i); if (c) c.remove(); }
     }
     it.edited = true; if (it.remember === undefined) it.remember = true; delete it.mine;
     refreshEdit();

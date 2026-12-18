@@ -63,3 +63,9 @@ Tests that need the app's own functions use `tests/_hook.js`: `hook('Object.assi
   until Try again stores it, a storage open with no answer fails after 10 s); a repeat sheet error on the focused field is spoken; editing an entry
   without touching its day or time keeps both (after a flight west, on a fall-back night); a Supper Board paste with a byte-order mark; flags kept
   whole without Intl.Segmenter; a page whose script never starts says so after 12 s.
+- `tests/self-check-and-ask.js`: plain water typed in Add food, described or read from a label logs as water and counts like the Water buttons
+  (an older water drink counts as water too; "water" with calories stays a drink); an entry logged past any "tap again" question (alcohol, macros,
+  limits, a fraction, One tap, Add it again, the editor, label servings) is never exact; a fraction in a nutrient box asks first; the photo sheet
+  says when there is no key; Claude-read items whose calories and macros don't add up are flagged ("numbers off"), never exact, numbers kept;
+  and a vague typed description may get one question with tap-able answers and "Just estimate", never twice, never for photos, labels or
+  queued reads.

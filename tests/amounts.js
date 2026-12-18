@@ -155,6 +155,8 @@ const dbRead = pg => pg.evaluate(() => new Promise((res, rej) => {
       await manual();
       await noSide(pg, 'manual sheet');
       await pg.fill('#mn-name', 'Half a gel'); await pg.fill('#mn-kcal', '1/2'); await pg.fill('#mn-protein', '1,5');
+      await pg.click('#mn-add');
+      ok(/"1\/2" in Calories logs 0\.5 cal/.test(await pg.textContent('#sheet-panel .err').catch(() => '')), 'Calories 1/2 asks once first');
       await pg.click('#mn-add'); await sheetGone(pg); await pg.waitForTimeout(300);
       let e = (await dbRead(pg)).entries;
       const got = e.length ? ` (got ${e[0].items[0].kcal}, ${e[0].items[0].protein})` : '';

@@ -88,6 +88,8 @@ const meal = (title, items) => ({ title, description: 'x', confidence: 'medium',
     ok(await page.locator('#sheet').isVisible() && (await dbRead()).entries.length === 0, 'Add is refused while a field is unreadable');
     await page.fill('#f-0-protein', '1/2'); await page.click('#f-0-fat');
     ok(await page.locator('.ferr').count() === 0 && await page.evaluate(() => S.sheet.draft.items[0].protein) === 0.5, '"1/2" clears the error and sets 0.5');
+    await page.click('#saveEdit');
+    ok(/"1\/2" in Protein logs 0\.5 g/.test(await page.locator('#ed-big').innerText().catch(() => '')), 'a fraction in a nutrient box asks once first');
     await page.click('#saveEdit'); await page.waitForSelector('#sheet', { state: 'hidden' }); await page.waitForTimeout(300);
     ok((await dbRead()).entries[0].items[0].protein === 0.5, 'saved with protein 0.5');
 
