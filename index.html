@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ki6vg3L0AUMVI+4Sxe9BIxdMbHvcjVav5Pjbxczjadk=' https://www.gstatic.com https://apis.google.com;
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Y15JjfvjZL6Uy6LOkypEjtLVXiybEuSVFianXhLbC20=' https://www.gstatic.com https://apis.google.com;
   connect-src 'self' https://api.anthropic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;
   img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src https://meal-planning-a2cb7.firebaseapp.com;
   worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
@@ -523,7 +523,7 @@ body.locked .sh-panel{max-height:min(92%,calc(100% - max(5.5rem, var(--toast-h,0
       <button type="button" id="tab-settings" data-tab="settings">Settings</button>
     </nav>
   </header>
-  <div id="unsavedSlot"></div>
+  <div id="unsavedSlot" role="region" aria-label="Not saved on this phone"></div>
   <main id="view"><p class="note">Opening your log…</p><p class="boot-slow" id="bootSlow">Fuel Log is taking too long to start. Your log is
     still stored on this phone. <a href="">Reload Fuel Log</a>. If it still doesn't open, update your browser (on iPhone, update iOS), then try again.</p></main>
 </div>
@@ -2597,7 +2597,7 @@ function quickAdd(date){
   const recent = recentFoods().map(e => `<button type="button" class="chip" data-act="addRecent" data-id="${esc(e.id)}" ` +
     `id="rc-${esc(e.id)}">${esc(e.title)}<span class="num">${fmt(sumItems(e.items).kcal)}</span></button>`);
   if (!rows.length && !saved.length && !recent.length) return '';
-  return `<section class="sect" aria-label="Quick add">
+  return `<section class="sect" aria-label="One tap and recent foods">
     ${rows.length || saved.length ? `<h3>One tap</h3><div class="scrollwrap" id="oneTap"><div class="scroll">${rows.join('')}${saved.join('')}</div></div>` : ''}
     ${recent.length ? `<h3>Recent</h3><div class="scrollwrap" id="recentRow"><div class="scroll">${recent.join('')}</div></div>` : ''}
   </section>`;
@@ -3017,7 +3017,8 @@ function settingsView(){
         `aria-pressed="${st.train.days.includes(d)}">${l}</button>`).join('')}</div></div>` : ''}
   </section>
   <section class="card"><h2>Logging</h2>
-    ${sw('quick', st.quick, 'Quick snap', 'Photos go straight into the log and get read in the background. Tap one later to check it. Off: you check every photo before it’s added.', 'sw-quick')}
+    ${sw('quick', st.quick, 'Quick snap', 'Photos go straight into the log and get read in the background. Tap one later to check it. Off: you check every photo before it’s added. ' +
+      'Descriptions you type are read while you wait either way, so Claude can ask about a vague one.', 'sw-quick')}
     ${sw('askPhoto', st.askPhoto, 'Ask about each photo',
       'After you snap, add a note or say how much you ate before it’s read. Off: snapped photos go straight in, with a caption box above the camera button. Photos from your library always ask.',
       'sw-ask')}
@@ -3566,6 +3567,7 @@ function saveEdit(){
   const kept = (!isKey(R.date) || R.date === R.date0) && (!/^\d{1,2}:\d{2}/.test(R.time || '') || R.time === R.time0) && goodT(f.e.t);
   if (kept){ date = f.date; when.setTime(f.e.t); }
   const e = { ...f.e, t: when.getTime(), type, title, desc: d.desc, caption: (d.caption || '').trim(), items, reviewed: true, exact, note: d.note, confidence: d.confidence };
+  for (const k of ['desc', 'caption', 'note']) if (e[k] === '' && !(k in f.e)) delete e[k]; // saved unchanged, nothing stored changes
   if (type === 'meal') e.meal = d.meal; else delete e.meal;
   const prev = f.e, from = f.date;
   putEntry(e.id, e, date);
@@ -3676,7 +3678,7 @@ function describeSheet(R){
     ${R.late ? `${dayChips(R)}<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
       `<button type="button" class="chip" data-act="manualMeal" data-v="${k}" aria-pressed="${R.meal === k}" id="mm-${k}">${l}</button>`).join('')}</div>` : ''}
     ${errP(R.error, R.errorFor)}${swapNote(R)}
-    <button type="button" class="primary" data-act="readText" id="ds-read">${navigator.onLine === false || S.settings.quick ? 'Add it' : 'Read it'}</button>
+    <button type="button" class="primary" data-act="readText" id="ds-read">${navigator.onLine === false ? 'Add it' : 'Read it'}</button>
     <button type="button" class="linkish" data-act="manualMode" id="ds-manual">Enter the numbers myself</button>`;
 }
 // Quick add: only the calories (from a menu, say). The item is marked calories-only so the self-check doesn't flag its missing macros
@@ -4995,13 +4997,14 @@ document.addEventListener('click', ev => {
       const text = (R.text || '').trim();
       if (!text){ setErr(R, 'Type what you ate or drank first.', 'ds-text'); renderSheet(); break; }
       const at = R.late ? { date: R.date, t: entryTime(R.date, R.meal), meal: R.meal } : { date: R.date, t: R.t, meal: R.replaces ? R.meal : '' }, old = R.replaces;
-      if (navigator.onLine === false || st.quick){
+      // read now whenever it can be, quick snap or not, so a vague one can get its question; offline it waits to be read
+      if (navigator.onLine === false || !S.apiKey){
         closeSheet();
         let nid = null, back = null, undone = false;
         queueRead({ kind: 'text', mode: 'meal', text, caption: '', ...at }).then(id => {
           nid = id; if (id && undone) removeEntry(id); else if (id && old) back = takeOut(old);
         });
-        toast(navigator.onLine === false ? "Saved. It'll be read when you're back online." : 'Added. Reading it now…', () => {
+        toast(navigator.onLine === false ? "Saved. It'll be read when you're back online." : "Saved. It'll be read once you add your Claude key.", () => {
           undone = true; if (nid) removeEntry(nid); if (back) back();
         });
         break;
@@ -5306,10 +5309,16 @@ document.addEventListener('click', ev => {
     case 'saveTargets': {
       const raw = id => String(($(id) || {}).value || '').trim(), kind = { '#t-kcal': 'kcal', '#t-water': 'vol' }, rd = id => amountIn(raw(id), kind[id] || 'g', st.unit);
       const v = id => raw(id) ? rd(id).n : 0;
-      const kcal = v('#t-kcal'), protein = v('#t-protein'), carbs = v('#t-carbs'), fat = v('#t-fat'), water = v('#t-water');
+      // a water box left as shown keeps the stored goal (2,000 ml shows as 68 oz, which would save as 2,011 ml)
+      const shownW = String(st.unit === 'ml' ? Math.round(st.waterMl) : Math.round(st.waterMl / OZ));
+      const keepW = raw('#t-water') === shownW && st.waterMl > 0;
+      const kcal = v('#t-kcal'), protein = v('#t-protein'), carbs = v('#t-carbs'), fat = v('#t-fat'), water = keepW ? st.waterMl : v('#t-water');
       const bad = ['#t-kcal', '#t-protein', '#t-carbs', '#t-fat', '#t-water'].find(id => isNaN(v(id)));
+      // a fraction ("1/2" in Protein) is a portion, not a daily target: it would round to 0 or 1, so it is refused
+      const frac = ['#t-kcal', '#t-protein', '#t-carbs', '#t-fat'].find(id => FRAC_RE.test(amtText(raw(id))));
       const T = LIMITS.target, wt = cutText(raw('#t-water'), 12), over = (k, l) => `${l} should be at most ${fmt(T[k].max)} g.`;
-      const err = bad ? rd(bad).err : !(kcal >= T.kcal.min && kcal <= T.kcal.max) ?
+      const fracErr = frac && `${FIELD_NAME[frac.slice(3)]} is a daily total: type a whole number, like ${frac === '#t-kcal' ? '2,000' : '150'}.`;
+      const err = bad ? rd(bad).err : frac ? fracErr : !(kcal >= T.kcal.min && kcal <= T.kcal.max) ?
         `Calories should be between ${fmt(T.kcal.min)} and ${fmt(T.kcal.max)}.` : !(water > 0) ? 'Enter a water goal above 0.' : water < T.waterMl.min ?
         (st.unit === 'ml' && parseAmountU(wt).unit === null ? `That's ${wt} ml a day. For liters, type ${wt} L.` :
         `A water goal should be at least ${st.unit === 'ml' ? '250 ml' : '8 oz'}.`) : water > T.waterMl.max + 0.5 ?
@@ -5317,7 +5326,7 @@ document.addEventListener('click', ev => {
         carbs > T.carbs.max ? over('carbs', 'Carbs') : fat > T.fat.max ? over('fat', 'Fat') : '';
       if (err){ const el = $('#tErr'); el.textContent = err; el.hidden = false; break; }
       Object.assign(st, { kcal: Math.round(kcal), protein: Math.round(protein), carbs: Math.round(carbs), fat: Math.round(fat),
-        waterMl: Math.min(T.waterMl.max, Math.round(water)) });
+        waterMl: keepW ? st.waterMl : Math.min(T.waterMl.max, Math.round(water)) });
       saveSettings(); render(); toast('Targets saved'); break;
     }
     case 'unit': {

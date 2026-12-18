@@ -13,18 +13,24 @@ It works offline, and your log never leaves your phone.
 - **Describe it, or type the numbers.** "Two eggs and toast", or exact numbers of your own.
   - **Type-ahead:** as you type a food's name in Add food, foods you've logged before appear with your latest numbers, the ones you eat most and most recently first. Tap one to fill the form.
   - **One clarifying question:** a vague description ("a sandwich", "pizza") may come back with a single tap-able question about size or filling, then the estimate. "Just estimate" skips it.
-  - **Calorie self-check:** calories are compared with the protein, carbs, fat and alcohol of each item. If they don't add up, Fuel Log says so and offers the sum; anything it adjusted is marked as an estimate, never exact.
-- **Quick add calories.** Only know the calories (a menu, a friend's pizza)? Type the calories and an optional name; protein, carbs and fat are left out (not counted as 0), and a day made mostly of quick adds stays out of the macro averages.
+    A description is read while you wait whenever you're online (Quick snap is for photos); offline it waits in your log and is read later, without a question.
+  - **Calorie self-check:** each item's calories are compared with its protein, carbs, fat and alcohol.
+    When Claude's numbers (a photo, label or description) don't add up, the item says "Calories and macros don't add up — check the numbers" (or "check the label"),
+    and the entry is tagged "numbers off" and is never shown as exact, until you fix the numbers in the item editor.
+    When numbers you typed in Add food don't add up, it asks before adding and offers "Use N cal" (the sum); an entry logged that way is marked as an estimate.
+- **Quick add calories.** Only know the calories (a menu, a friend's pizza)? Type the calories and an optional name; protein, carbs and fat are left out (not counted as 0).
+  In Stats, a day where quick adds are more than a tenth of the calories is left out of the protein, carbs and fat averages, and Stats says how many days it left out.
 - **Drinks and water.** One-tap water sizes, common drinks, any amount with its unit (500 ml, 16 oz, 2 cups). Coffee, tea and soda count toward water; alcohol is counted in standard drinks.
   Caffeine has a daily total and a bedtime cutoff, and says so when you add some after it.
 - **Should I eat this?** Ask whether something fits what's left today, how much to eat, which dish on a menu is best (snap the menu), or for a snack idea.
-- **Quick add.** One-tap meals you've saved, recent foods and "repeat yesterday's lunch". Fuel Log learns your numbers: correct an item once and it uses yours next time.
-- **Stats and recap.** Calories, macros, water, alcohol and caffeine by day, week or month, each day judged by the targets you had that day. The **weekly recap** shows your last 7 days against target: averages, days on target and your best day.
+- **One tap and Recent.** Meals you've saved for one tap, your recent foods and "repeat yesterday's lunch". Fuel Log learns your numbers: correct an item once and it uses yours next time.
+- **Stats and recap.** Calories, macros, water, alcohol and caffeine by day, week or month, each day judged by the targets you had that day.
+  On the current week or month, the **weekly recap** shows the 7 days before today against target (averages, days on target and your best day) and this week so far.
 - **History.** Every day you've logged, and a search across everything you've eaten, in any language. It all works offline.
 - **Targets.** A target helper works out calories and macros from your age, height, weight and goal. It changes nothing until you tap "Use these targets". Optional workout days add extra calories and carbs.
 - **Supper Board.** Paste a meal you planned in the Supper Board meal planner (or have it arrive in an optional inbox) and log the servings you ate. See [Privacy](#privacy).
-- **Never lose an entry.** Every delete, edit and remove has Undo, and a photo that can't be read stays in your log until what replaces it is added. If the phone can't save, a "Not saved on this phone" banner
-  stays on every tab until it can, and the **unsaved-change banner** offers Try again and Save a backup.
+- **Never lose an entry.** Every delete, edit and remove has Undo, and a photo that can't be read stays in your log until what replaces it is added. If the phone can't save, one
+  "Not saved on this phone" banner stays at the top of every tab, with Try again and Save a backup, until everything is stored.
 
 The detailed rules (late nights, limits, restoring, the Supper Board paste, and so on) are in [docs/behavior.md](docs/behavior.md).
 

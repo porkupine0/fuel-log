@@ -16,7 +16,8 @@ Tests that need the app's own functions use `tests/_hook.js`: `hook('Object.assi
 
 - `tests/amounts.js` checks typed amounts (1/2, 1 1/2, ½, 1,5), the units every kind of box takes or refuses (water "Other" in both settings, servings, nutrients, Settings, the item editor) and the Supper Board add-on calories.
 - `tests/a11y.js`: keyboard, focus and screen-reader checks (the photo and restore pickers are plain buttons that open the file chooser on tap, Enter and Space).
-- `tests/axe.js`: axe-core on every tab and sheet at 390 px, light and dark; any violation fails. Uses the npm package axe-core (found next to Playwright, or installed once into the temp folder).
+- `tests/axe.js`: axe-core on every tab and sheet at 390 px, light and dark, plus the Not saved banner, the backup reminder, the sheet for a
+  read that failed and the Supper Board inbox sign-in with an error (fake Firebase); any violation fails. Uses the npm package axe-core (found next to Playwright, or installed once into the temp folder).
 - `tests/zoom.js`: layout at 200% zoom and iOS Larger Text.
 - `tests/announce.js`: every error in every sheet is in the sheet's live region, tied to its field (aria-describedby, aria-invalid) and focused on a failed action, said once per failure and not on a plain redraw; the add buttons' icons grow at 200% text.
 - `tests/dates.js`: day boundaries, dates and times.
@@ -64,6 +65,10 @@ Tests that need the app's own functions use `tests/_hook.js`: `hook('Object.assi
   until Try again stores it, a storage open with no answer fails after 10 s); a repeat sheet error on the focused field is spoken; editing an entry
   without touching its day or time keeps both (after a flight west, on a fall-back night); a Supper Board paste with a byte-order mark; flags kept
   whole without Intl.Segmenter; a page whose script never starts says so after 12 s.
+- `tests/night10.js`: with Quick snap on, a typed description is read while you wait (a vague one gets its question; offline it waits in
+  the log and is read later), a fraction in a Settings daily target is refused, "Quick add" names only Quick add calories, the Not saved banner
+  is a labelled region, an entry or the targets saved unchanged store nothing new (a 2,000 ml goal shown as 68 oz stays 2,000 ml), and the README
+  and docs/behavior.md quote the self-check message and save timeout the code uses.
 - `tests/save-failures.js`: every write path (adds, edit, delete, Undo, move, copy, water, One tap, restore, Supper Board paste, inbox and
   "Not now", settings, targets, the API key, one-tap meals, remembered foods, queued photos) with storage that throws and with storage that hangs
   (given up after 15 s): the last toast is the warning, the Not saved banner is up, nothing stored changes, and after Try again a reload shows

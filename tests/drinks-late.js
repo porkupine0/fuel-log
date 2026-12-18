@@ -120,7 +120,9 @@ const hm = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2
       const { ctx, pg } = await open(LATE, { key: true, settings: { quick: true } });
       await pg.click('#describe'); await pg.waitForSelector('#ds-text');
       ok(await pressed(pg, '#ld-yday') && await pressed(pg, '#mm-snack'), 'Describe: Yesterday and Snack are picked to start');
-      await pg.fill('#ds-text', 'a bowl of oatmeal'); await pg.click('#ds-read'); await pg.waitForTimeout(900);
+      await pg.fill('#ds-text', 'a bowl of oatmeal'); await pg.click('#ds-read'); await pg.waitForSelector('#saveEdit');
+      ok(await pg.inputValue('#ed-date') === D15 && await pg.inputValue('#ed-time') === '23:59', 'Describe: read now, and Check it over opens on last night at 11:59 PM');
+      await pg.click('#saveEdit'); await pg.waitForSelector('#sheet', { state: 'hidden' }); await pg.waitForTimeout(300);
       let e = (await dbEntries(pg)).find(x => x.day === D15);
       ok(e && e.meal === 'snack' && hm(e.t) === '23:59', `Describe: last night's snack at 11:59 PM (${e && e.day} ${e && e.meal} ${e && hm(e.t)})`);
       await pg.setInputFiles('#lib', { name: 'p.png', mimeType: 'image/png', buffer: PNG }); await pg.waitForSelector('#ph-add');

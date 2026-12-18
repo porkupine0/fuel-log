@@ -1,4 +1,5 @@
-// axe-core on every tab and sheet, in light and dark, at 390 px: any violation fails.
+// axe-core on every tab and sheet, in light and dark, at 390 px: any violation fails. Also the Not saved banner, the backup reminder, the
+// sheet for a read that failed, and the Supper Board inbox sign-in (Firebase faked by tests/fbmock.js) with an error showing.
 // Needs the npm package axe-core (found next to Playwright, or installed once into the system temp folder).
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/axe.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
@@ -8,6 +9,7 @@ const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '..');
+const FBMOCK = fs.readFileSync(path.join(__dirname, 'fbmock.js'), 'utf8');
 const PORT = +process.env.FUELLOG_TEST_PORT || 9600 + Math.floor(Math.random() * 300);
 const URL0 = `http://127.0.0.1:${PORT}/index.html`;
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==', 'base64');
@@ -51,10 +53,13 @@ const SB = { v: 1, id: 'sb-axe', sentAt: new Date().toISOString(), date: '2026-1
     for (const scheme of ['light', 'dark']){
       console.log(`\n== ${scheme} ==`);
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, deviceScaleFactor: 1, serviceWorkers: 'block', colorScheme: scheme });
+      await ctx.route(/gstatic\.com\/firebasejs\//, r => r.fulfill({ contentType: 'text/javascript', headers: { 'access-control-allow-origin': '*' }, body: FBMOCK }));
       const page = await ctx.newPage();
       const errors = [];
       page.on('pageerror', e => errors.push(String(e)));
-      await page.route('https://api.anthropic.com/**', route => route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
+      let apiAuthFails = false;
+      await page.route('https://api.anthropic.com/**', route => apiAuthFails ? route.fulfill({ status: 401, contentType: 'application/json',
+        body: '{"type":"error","error":{"type":"authentication_error","message":"invalid x-api-key"}}' }) : route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({
         id: 'msg_1', type: 'message', role: 'assistant', model: 'x', stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text: JSON.stringify(MEAL) }],
         usage: { input_tokens: 1, output_tokens: 1 } }) }));
       await page.goto(URL0); await page.waitForSelector('#describe');
@@ -131,6 +136,33 @@ const SB = { v: 1, id: 'sb-axe', sentAt: new Date().toISOString(), date: '2026-1
       const today = await page.evaluate(() => { const d = new Date(), p = n => String(n).padStart(2, '0'); return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`; });
       const sbText = `Supper Board → Fuel Log: 1 serving of Chili (dinner)\nSBFL1:${JSON.stringify({ ...SB, date: today, sentAt: new Date().toISOString() })}`;
       await sheetOf('Supper Board meal sheet', async () => { await page.click('#sbPaste'); await page.fill('#sb-text', sbText); await page.click('#sb-read'); }, '#sheet-panel .primary');
+      // a read whose key didn't work: the photo is kept, and the sheet offers Try again now, Enter the numbers myself and Remove it
+      apiAuthFails = true;
+      await sheetOf('read failed sheet', async () => {
+        await page.click('[data-tab=today]'); await page.setInputFiles('#lib', { name: 'c.png', mimeType: 'image/png', buffer: PNG });
+        await page.waitForSelector('#ph-add'); await page.click('#ph-add');
+      }, '#failedNumbers');
+      apiAuthFails = false;
+      // the phone won't store anything: the Not saved banner, above every tab
+      await page.click('[data-tab=today]');
+      await page.evaluate(() => { window.__put = IDBObjectStore.prototype.put;
+        IDBObjectStore.prototype.put = function(){ throw new DOMException('The disk is full', 'QuotaExceededError'); }; });
+      await page.click('[data-act=water]');
+      ok(await page.waitForSelector('#unsaved', { timeout: 4000 }).then(() => true, () => false), `${scheme}: a failed save shows the Not saved banner`);
+      await scan('Not saved banner (Today)');
+      await page.click('[data-tab=settings]'); await page.waitForTimeout(100); await scan('Not saved banner (Settings)');
+      await page.evaluate(() => { IDBObjectStore.prototype.put = window.__put; });
+      await page.click('#retrySave'); await page.waitForSelector('#unsaved', { state: 'detached', timeout: 4000 }).catch(() => {});
+      ok(!(await page.isVisible('#unsaved')), `${scheme}: Try again stores it and the banner goes`);
+      // the backup reminder: 8 days logged since the last backup
+      await page.evaluate(() => new Promise(res => { const r = indexedDB.open('fuel-log'); r.onsuccess = () => { const t = r.result.transaction('days', 'readwrite');
+        for (let i = 1; i <= 8; i++){ const d = new Date(Date.now() - i * 864e5), p = n => String(n).padStart(2, '0'), k = `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+          t.objectStore('days').put({ date: k, entries: [{ id: 'bk' + i, t: d.getTime(), type: 'meal', meal: 'lunch', title: 'Soup', desc: '', src: 'manual', exact: true,
+            reviewed: true, items: [{ name: 'Soup', portion: '', kind: 'food', ml: 0, kcal: 200, protein: 10, carbs: 20, fat: 5, mult: 1 }] }] }, k); }
+        t.oncomplete = () => { r.result.close(); res(); }; }; }));
+      await page.reload(); await page.waitForSelector('#describe'); await page.evaluate(axeJs);
+      ok(await page.locator('[data-act=snoozeBackup]').count() === 1, `${scheme}: the backup reminder shows`);
+      await scan('Today with the backup reminder');
       for (const tab of ['today', 'stats', 'history', 'settings']){
         await page.click(`[data-tab=${tab}]`); await page.waitForTimeout(150);
         if (tab === 'stats'){
@@ -147,6 +179,10 @@ const SB = { v: 1, id: 'sb-axe', sentAt: new Date().toISOString(), date: '2026-1
         if (tab === 'settings') await page.evaluate(() => document.querySelectorAll('details').forEach(d => { d.open = true; }));
         await scan(tab[0].toUpperCase() + tab.slice(1));
       }
+      await page.click('#ibStart'); await page.waitForSelector('#ib-email');
+      await page.fill('#ib-email', 'cook@example.com'); await page.fill('#ib-pass', 'wrong'); await page.click('#ibEmail');
+      ok(await page.waitForSelector('#ibErr', { timeout: 4000 }).then(() => true, () => false), `${scheme}: a wrong password shows an error`);
+      await scan('Supper Board inbox sign-in, with an error');
       ok(errors.length === 0, `${scheme}: no page errors` + (errors.length ? ': ' + errors[0] : ''));
       await ctx.close();
     }

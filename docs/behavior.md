@@ -26,6 +26,23 @@ Where a rule and the code disagree, the code is right: please fix this page.
   - A number that isn't printed is estimated and named under the numbers and in the item editor ("Not on the label, estimated: sodium."); typing that number yourself clears the mark.
   - On a drink label, a fiber, fat or protein number that is left off is taken as 0 and isn't marked as estimated.
 - **Describe it, or type the numbers.** Describe a meal in words, or enter exact numbers yourself.
+  - A description is read while you wait whenever you're online with a key, whether or not Quick snap is on (Quick snap is for photos). Offline it
+    goes into your log at once and is read when you're back online.
+  - One clarifying question: a description that names a single food too vaguely to estimate ("a sandwich", "pizza") may come back with one question
+    and 2 to 4 answers to tap. An answer is read with the description; "Just estimate" asks for a typical portion; "Enter the numbers myself" opens
+    Add food. It never asks twice for the same entry, and never for a photo, a label or a read that waited offline.
+  - Calorie self-check on Claude's numbers: each item's calories are checked against 4 cal a gram of protein and carbs, 9 of fat and 7 of alcohol
+    (with room for fiber and rounding). One that doesn't add up says "Calories and macros don't add up — check the numbers" (for a label, "check the
+    label"), its row is tagged "numbers off", and it is never shown or exported as exact. Changing its numbers in the item editor so they add up clears it.
+  - Type-ahead in Add food: typing a name lists up to 5 foods you've logged or whose numbers you saved, names starting with what you typed first, then
+    the ones you eat most and most recently. Arrow keys and Enter pick one; it fills the form with your latest numbers for it.
+  - A fraction typed in a number box ("1/2" in Calories) was probably meant for the portion, so Add food and the item editor ask once ('"1/2" in
+    Calories logs 0.5 cal. For part of a portion, type the numbers for what you ate.'). In Settings a fraction in a daily target is refused ("Protein is a daily total: type a whole number, like 150.").
+  - Water typed in Add food as a drink of kind Water, with no calories, logs as water, like the Water buttons.
+- **Quick add calories.**
+  - For when you only know the calories: type them and an optional name. Protein, carbs and fat are left unknown, not 0, so the item is never
+    flagged by the self-check, its row is tagged "quick add" and Fuel Facts says how many of the day's calories are quick adds.
+  - Picked again from the type-ahead, a quick add stays calories-only; typing any macro into it makes it an ordinary item.
   - Every read (typed description, photo or label) uses Claude's most capable model: a cheaper one missed calories on big or mixed meals by up to 43%.
   - Drinks:
     - In "Add food", "This is a drink" takes an amount (oz or ml, or type the unit, like 33 cl) and counts it toward your water.
@@ -129,7 +146,7 @@ Where a rule and the code disagree, the code is right: please fix this page.
 - **Supper Board inbox (optional).**
   - Sign in under Settings → Supper Board inbox with the same account as Supper Board, and meals you send from Supper Board show up for review when you open Fuel Log, with no copy and paste.
   - "Not now" keeps a meal for later; it leaves the inbox once you add or discard it.
-- **Quick add.**
+- **One tap and Recent.**
   - One-tap meals you've saved, recent foods, and "repeat yesterday's lunch."
   - **+ My standard foods** on Today adds a starter set (protein shakes, banana, cottage cheese, Mamba, English muffins) to One tap in one go.
   - The One tap and Recent rows scroll sideways; a fade and an arrow show on the side that has more.
@@ -143,6 +160,10 @@ Where a rule and the code disagree, the code is right: please fix this page.
   - Each row shows its protein, carbs and fat to one decimal, like the entry sheet.
   - Fuel Facts counts food entries ("1 entry logged plus water" when water is logged too); with only water it says "No food logged yet", and with nothing it says "Nothing logged yet".
 - **Stats.** Daily, weekly and monthly calories, macros, water, alcohol and caffeine, compared with the period before.
+  - Protein, carbs and fat averages leave out days where quick adds are more than 10% of the calories (their macros aren't known), and say how many.
+  - Weekly recap: on the current week or month (not the Day view or an earlier period), "Your last 7 days" shows the 7 days before today
+    (before yesterday between midnight and 4 AM) against each day's own targets: calories and protein a day, days within 10% of target, water a
+    day and the best day; then "This week so far".
 - **New version bar.**
   - A Home Screen app can stay open for days. When a newer version of Fuel Log has been downloaded, or when you bring the app back to the front and the page on the server has changed since it opened (looked up at most once every 10 minutes, and only online; the look asks for the page's headers, not the whole page), a small "New version — Tap to reload" bar appears at the top.
   - It never reloads by itself, hides while a sheet is open, and if you tap it while you're typing it asks you to finish first.
@@ -178,6 +199,8 @@ Where a rule and the code disagree, the code is right: please fix this page.
   - A photo that couldn't be read stays in your log, with its photo, until you remove it or what replaces it is added.
   - "Describe it instead" keeps the photo's day, time and meal, and the photo goes only once the description is added (closing the sheet leaves the photo as it was). Offline, or with quick snap on, the description waits to be read in the photo's place, and Undo on that message puts the photo back.
   - With quick snap off, a photo that can't be read because the API key didn't work is kept with the meal and time you chose: fix the key and tap "Try again now".
+  - A read that couldn't be done offers Try again now, Enter the numbers myself (Add food, with the words you wrote), Describe it instead (photos)
+    and Remove it. If the network blocks Claude (a 403 from a school or office filter), it says so and suggests another Wi-Fi or mobile data.
   - Removing a waiting photo, deleting an entry and saving an edit all have Undo.
   - So do closing a read before it's added ("Check it over" or a label's servings, which brings the read back), closing a photo before it's sent, Stop while a photo is being read (Undo keeps the photo to be read in the background), and removing a one-tap meal or forgetting your numbers in Settings (an edit's Undo puts back the old version, on its old day).
   - A Supper Board meal stays waiting while you type its numbers or check Claude's estimate; closing that sheet is the same as "Not now", and once it's added the next waiting meal opens.
@@ -217,7 +240,8 @@ Where a rule and the code disagree, the code is right: please fix this page.
 - Your log lives only in the app's own storage on the phone (IndexedDB). Each time it opens, Fuel Log asks the browser to keep that storage even when space is low (most browsers decide without asking you).
   Settings → Backup & move says which it is: "Stored to keep", or "The phone may clear your log if space runs low".
 - If the phone won't let Fuel Log save (private browsing, or no free space), it says so right away, and a "Not saved on this phone" banner stays at the top of every tab until those changes are stored.
-  Tap Try again once there's space, or Save a backup to keep a copy. A save that gets no answer from storage for 10 seconds counts as failed, so it never just looks done.
+  Tap Try again once there's space, or Save a backup to keep a copy. A save that gets no answer from storage for 15 seconds counts as failed, so it never just looks done (the "Added" message shows at once; the warning
+  follows if the save then fails).
 - If Fuel Log doesn't start within about 12 seconds, the opening screen says so and offers Reload; your log stays stored.
 - If the log can't be read when Fuel Log opens (iPhone sometimes drops the connection to its storage), it tries again a few times. If it still can't, it says "Couldn't open your log", offers Reload and saves nothing until the log opens, so an empty screen can never overwrite what's stored.
 - Settings that are missing or damaged (in storage or in a restored backup) fall back to their defaults one by one. If a screen still fails to show, Fuel Log shows a plain screen with a Save a backup button instead of getting stuck.

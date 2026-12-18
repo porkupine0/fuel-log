@@ -329,11 +329,13 @@ const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR
     ok(!schemaOf(sent[sent.length - 1]).properties.ask, 'a label read never offers a question');
     await boot({ settings: { quick: true } });
     replies = [EST];
-    await page.click('#describe'); await page.fill('#ds-text', 'a sandwich'); await page.click('#ds-read');
+    await page.context().setOffline(true); await page.evaluate(() => window.dispatchEvent(new Event('offline')));
+    await page.click('#describe'); await page.fill('#ds-text', 'a sandwich'); await page.click('#ds-read'); await closed();
+    await page.context().setOffline(false); await page.evaluate(() => window.dispatchEvent(new Event('online')));
     await page.waitForFunction(() => !window.__t.S.queue.length, null, { timeout: 8000 }).catch(() => {});
     await page.waitForTimeout(300);
     es = await dbEntries();
-    ok(sent.length === 1 && !schemaOf(sent[0]).properties.ask && es[0] && es[0].items.length === 1, 'a queued description is read without a question');
+    ok(sent.length === 1 && !schemaOf(sent[0]).properties.ask && es[0] && es[0].items.length === 1, 'a description that waited offline is read without a question');
 
     ok(!errors.length, `no page errors${errors.length ? ': ' + errors.join(' | ') : ''}`);
     await ctx.close();

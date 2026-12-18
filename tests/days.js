@@ -117,9 +117,14 @@ const entry = (id, title, date, h, m, meal, kcal) => ({ id, t: new Date(...date.
       await ctx.close();
       const q = await open(LATE, { key: true, settings: { quick: true } });
       await q.pg.click('#describe'); await q.pg.waitForSelector('#ds-text'); await q.pg.click('#mm-dinner'); await q.pg.fill('#ds-text', 'a bowl of chili'); await q.pg.click('#ds-read');
+      await q.pg.waitForSelector('#saveEdit');
+      ok(await q.pg.inputValue('#ed-date') === D15 && await q.pg.inputValue('#ed-time') === '18:30', 'quick snap on, online: the description is read now, on last night at 6:30 PM');
+      await q.pg.click('#sh-close'); await q.pg.waitForTimeout(200); if (await q.pg.isVisible('#sheet')) await q.pg.click('#sh-close');
+      await q.ctx.setOffline(true); await q.pg.evaluate(() => window.dispatchEvent(new Event('offline')));
+      await q.pg.click('#describe'); await q.pg.waitForSelector('#ds-text'); await q.pg.click('#mm-dinner'); await q.pg.fill('#ds-text', 'a bowl of chili'); await q.pg.click('#ds-read');
       await q.pg.waitForTimeout(800);
       e = (await dbEntries(q.pg))[0];
-      ok(e && e.day === D15 && e.meal === 'dinner' && hm(e.t) === '18:30', `quick add: read in the background, on last night at 6:30 PM (${e && e.day} ${e && e.meal} ${e && hm(e.t)})`);
+      ok(e && e.day === D15 && e.meal === 'dinner' && hm(e.t) === '18:30', `offline: it waits on last night at 6:30 PM (${e && e.day} ${e && e.meal} ${e && hm(e.t)})`);
       await q.ctx.close();
     });
 
