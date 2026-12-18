@@ -30,7 +30,7 @@ Tests that need the app's own functions use `tests/_hook.js`: `hook('Object.assi
   lowered to log the limit, then save unchanged; a seeded property run that everything the screens save stays under every max and round-trips through backup → restore
   deep-equal; and "Use N cal" for a typed drink marked estimated, not exact.
 - `tests/restore-props.js`: seeded junk of every type in every field of a backup, mixed with entries made the way the app makes them: every restored entry opens, edits and deletes in the app, restoring twice adds nothing, valid entries come back exactly; odd ids already on the phone are repaired on open; the one-tap meal limit is reported.
-- `tests/data-shapes.js`: every entry shape (meal, photo meal, drink, water, label, Supper Board, an unread quick snap) and one-tap meal with
+- `tests/data-shapes.js`: every entry shape (meal, photo meal, drink, water, label, Supper Board, a quick add, an unread quick snap) and one-tap meal with
   each optional field in its `FIELDS` list left out, singly and in pairs, restored and stored: it loads with only missing fields filled in, and
   Save with no change, Copy to today, Add it again, Save as a one-tap meal and its tap, move to yesterday and Delete + Undo keep its fields and
   totals; restored and stored items log at most the caps (number × multiplier) while the most the screens can log is unchanged. A new optional
@@ -78,3 +78,7 @@ Tests that need the app's own functions use `tests/_hook.js`: `hook('Object.assi
   says when there is no key; Claude-read items whose calories and macros don't add up are flagged ("numbers off"), never exact, numbers kept;
   and a vague typed description may get one question with tap-able answers and "Just estimate", never twice, never for photos, labels or
   queued reads.
+- `tests/faster-logging.js`: Add food's type-ahead (matches from the log and your numbers in Japanese, emoji and accented names, best first, no
+  duplicates; the keyboard combobox; what a pick fills in and how exact it logs; the list in the page flow at 320 px with the keyboard up and at
+  200% text), Quick add calories (limits, Undo, the late-night day, no "numbers off", Fuel Facts and Stats' macro averages) and the weekly recap
+  on Stats (each day's own targets, best day, fewer than 3 days, last night's hours, dark mode at 320 px and 200%, speed with 2 years of data).

@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-BHjeX8HDd7T1vwn2QTjLAclDmFUgoR0I327X2BwP/tk=' https://www.gstatic.com https://apis.google.com;
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-TvtRcvZ7U2iK5rZKc7bhRRxgtBT3mzqIKB3zydCM1Gc=' https://www.gstatic.com https://apis.google.com;
   connect-src 'self' https://api.anthropic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;
   img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src https://meal-planning-a2cb7.firebaseapp.com;
   worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
@@ -329,6 +329,16 @@ label.primary,label.btn,label.linkish{cursor:pointer}
 .stat .v{font:900 1.4118rem/1.1 var(--display);font-stretch:82%}
 .stat .l{font-size:.7059rem;color:var(--muted);font-weight:600}
 .stat .d{font-size:.7059rem;font-weight:700}
+.recap-say{font-weight:700;margin:6px 0 12px}
+#recapBest{margin-top:10px}
+.sugg{flex:none;list-style:none;margin:4px 0 0;padding:0;border:2px solid var(--ink);border-radius:10px;background:var(--card);overflow:hidden}
+.sugg li{display:flex;flex-direction:column;justify-content:center;gap:1px;min-height:44px;padding:8px 12px;border-top:1px solid var(--line);cursor:pointer}
+.sugg li:first-child{border-top:0}
+.sugg li[aria-selected="true"]{background:var(--ink);color:var(--card)}
+.sugg .sgn{font-weight:700;overflow-wrap:anywhere}
+.sugg .sgd{font-size:.7647rem;color:var(--muted);overflow-wrap:anywhere}
+.sugg li[aria-selected="true"] .sgd{color:inherit}
+@media (forced-colors:active){.sugg li[aria-selected="true"]{outline:3px solid Highlight;outline-offset:-3px}}
 .dgood{color:var(--good)} .dbad{color:var(--warn)} .dsame{color:var(--muted)}
 .split{display:flex;height:14px;border-radius:7px;overflow:hidden;background:var(--line)}
 .split span{display:block;height:100%}
@@ -791,11 +801,13 @@ const plainWater = it => kindOf(it) === 'water' || kindOf(it) === 'drink' && (it
 // Claude's numbers checked against each other: calories against 4 per g of protein and carbs, 9 per g of fat and 7 per g of alcohol (14 g
 // per standard drink). Fiber counts 0 to 4 per g; the 20% (at least 25 cal) leaves room for sugar alcohols and rounding on small items.
 function energyOff(it){
-  if (kindOf(it) === 'water') return false;
+  if (kindOf(it) === 'water' || quickOnly(it)) return false;
   const v = k => Math.max(0, +it[k] || 0), hi = 4 * (v('protein') + v('carbs')) + 9 * v('fat') + 7 * 14 * (it.alcohol ? v('std') : 0);
   const lo = hi - 4 * Math.min(v('fiber'), v('carbs')), tol = Math.max(25, 0.2 * Math.max(v('kcal'), hi));
   return v('kcal') > hi + tol || v('kcal') < lo - tol;
 }
+// a quick add: calories only, with protein, carbs and fat unknown (not 0). Once any of them is typed in, it's an ordinary item.
+const quickOnly = it => isObj(it) && it.kcalOnly === true && kindOf(it) === 'food' && !['protein', 'carbs', 'fat'].some(k => +it[k] > 0);
 const kcalText = (it, label) => `Calories and macros don't add up — check ${label ? 'the label' : 'the numbers'}.`;
 // an entry shown or exported as exact: marked exact, with no item whose calories and macros don't add up
 const isExact = e => !!e.exact && !(e.items || []).some(it => it && it.kcalCheck);
@@ -1486,7 +1498,7 @@ function normItem(it){
   if ('mult' in c && !(typeof c.mult === 'number' && c.mult > 0 && c.mult <= MM)){ const m = Math.min(MM, toNum(c.mult)); if (m > 0) c.mult = m; else delete c.mult; }
   if (typeof c.name !== 'string') c.name = typeof c.name === 'number' ? String(c.name) : 'Item';
   fixText(c, ['portion', 'dtype']);
-  fixFlags(c, ['alcohol', 'exact', 'mine', 'kcalCheck']);
+  fixFlags(c, ['alcohol', 'exact', 'mine', 'kcalCheck', 'kcalOnly']);
   if ('est' in c && !(Array.isArray(c.est) && c.est.every(x => typeof x === 'string'))){
     const est = Array.isArray(c.est) ? c.est.filter(x => typeof x === 'string') : [];
     if (est.length) c.est = est; else delete c.est;
@@ -1544,11 +1556,13 @@ function hydration(it){
   return eff(it).ml * (hydOf(it.dtype) == null ? .9 : hydOf(it.dtype));
 }
 function sumItems(items){
-  const t = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0, caffeine: 0, water: 0, plain: 0, fromDrinks: 0, drinks: 0, alc: 0, std: 0 };
+  const t = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0, caffeine: 0, water: 0, plain: 0, fromDrinks: 0, drinks: 0, alc: 0, std: 0,
+    quick: 0 };
   for (const it of Array.isArray(items) ? items : []){
     if (!isObj(it)) continue;
     const x = eff(it);
     for (const k of NUTR) t[k] += x[k];
+    if (quickOnly(it)) t.quick += x.kcal;
     const pw = plainWater(it), h = pw ? x.ml : hydration(it);
     t.water += h;
     if (pw) t.plain += h; else t.fromDrinks += h;
@@ -1558,7 +1572,8 @@ function sumItems(items){
   return t;
 }
 function dayTotals(date){
-  const t = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0, caffeine: 0, water: 0, plain: 0, fromDrinks: 0, drinks: 0, alc: 0, std: 0, n: 0, lastCaf: 0, lateCaf: false };
+  const t = { kcal: 0, protein: 0, carbs: 0, fat: 0, fiber: 0, sugar: 0, sodium: 0, caffeine: 0, water: 0, plain: 0, fromDrinks: 0, drinks: 0, alc: 0, std: 0, quick: 0,
+    n: 0, lastCaf: 0, lateCaf: false };
   for (const e of entriesOf(date)){
     if (e.status) continue;
     const x = sumItems(e.items);
@@ -2305,6 +2320,95 @@ function recentFoods(limit = 12){
   return out;
 }
 
+// Add food's type-ahead: one suggestion per food name (norm), from the items you've logged and your numbers, each with its latest
+// numbers. Every use counts, the more the more recent (half as much every two weeks), so foods you eat often and lately come first.
+// Built once per sheet.
+let taIdx = null;
+function taIndex(){
+  if (taIdx && taIdx.R === S.sheet) return taIdx.list;
+  const now = Date.now(), by = new Map(), keys = new Map();
+  const nk = name => { if (!keys.has(name)) keys.set(name, norm(name)); return keys.get(name); };
+  const put = (key, t, c) => {
+    let o = by.get(key);
+    if (!o){ o = { score: 0, t: -Infinity }; by.set(key, o); }
+    o.score += Math.pow(0.5, Math.max(0, now - t) / (14 * 864e5));
+    if (t > o.t) Object.assign(o, c, { t });
+  };
+  for (const d of S.days.values()) for (const e of d.entries || []){
+    if (e.status || e.type === 'water' || !Array.isArray(e.items)) continue;
+    const ex = isExact(e), guess = !ex && (e.src === 'photo' || e.src === 'text');
+    for (const it of e.items){
+      if (!isObj(it) || typeof it.name !== 'string' || kindOf(it) === 'water' || plainWater(it)) continue;
+      const key = nk(it.name); if (!key) continue;
+      const est = Array.isArray(it.est) && it.est.length ? it.est.filter(k => NUTR.includes(k)) : guess ? [...NUTR] : [];
+      put(key, +e.t || 0, { name: it.name, it, exact: ex && !it.kcalCheck, est, mine: !!it.mine, quick: quickOnly(it) });
+    }
+  }
+  for (const f of Object.values(S.foods)){
+    const key = nk(f.name); if (key) put(key, +f.updated || 0, { name: f.name, it: f, exact: false, est: [], mine: true, quick: false });
+  }
+  const list = [...by.values()].map(o => ({ ...o, sk: searchKey(o.name) })).filter(o => o.sk);
+  taIdx = { R: S.sheet, list };
+  return list;
+}
+// up to 5 foods whose name holds every word typed (searchKey: any script, emoji, accents folded). Names where each word starts a word
+// come first, then the most used lately.
+function taMatches(text){
+  const q = searchKey(text); if (!q) return [];
+  const words = q.split(' '), starts = o => { const w = o.sk.split(' '); return words.every(x => w.some(y => y.startsWith(x))); };
+  return taIndex().filter(o => words.every(x => o.sk.includes(x))).map(o => ({ o, tier: starts(o) ? 0 : 1 }))
+    .sort((a, b) => a.tier - b.tier || b.o.score - a.o.score || b.o.t - a.o.t).slice(0, 5).map(x => x.o);
+}
+const taSub = o => [o.it.portion, `${fmt(+o.it.kcal || 0)} cal`, `P ${fmt1(+o.it.protein || 0)} g`].filter(Boolean).join(' · ');
+// the suggestions under the name box, redrawn in place as you type so the box keeps focus, caret and keyboard
+function taShow(input){
+  const R = S.sheet, box = $('#mn-sugg'); if (!R || !box || R.sb) return;
+  const list = document.activeElement === input ? taMatches(input.value) : [];
+  R.taList = list; R.taAt = -1;
+  box.innerHTML = list.map((o, k) => `<li role="option" class="sg" id="mn-sg-${k}" data-act="taPick" data-i="${k}" aria-selected="false">` +
+    `<span class="sgn">${esc(o.name)}</span><span class="sgd num">${esc(taSub(o))}</span></li>`).join('');
+  const was = !box.hidden;
+  box.hidden = !list.length;
+  if (list.length && !was){ // a short screen (keyboard up, large text): the box goes to the top of the sheet, so the list has the room below it
+    const li = box.firstElementChild.getBoundingClientRect(), p = panelEl.getBoundingClientRect();
+    if (li.bottom > Math.min(p.bottom, innerHeight)) input.closest('.fld').scrollIntoView({ block: 'start' });
+  }
+  input.setAttribute('aria-expanded', String(!!list.length));
+  input.removeAttribute('aria-activedescendant');
+  const n = $('#mn-sgn'); if (n) n.textContent = list.length ? `${plural(list.length, 'suggestion')} from your log. Up and down arrows to choose.` : '';
+}
+function taMove(input, by){
+  const R = S.sheet, list = R && R.taList || []; if (!list.length) return;
+  R.taAt = R.taAt < 0 ? (by > 0 ? 0 : list.length - 1) : (R.taAt + by + list.length) % list.length;
+  document.querySelectorAll('#mn-sugg [role="option"]').forEach((li, k) => li.setAttribute('aria-selected', String(k === R.taAt)));
+  input.setAttribute('aria-activedescendant', `mn-sg-${R.taAt}`);
+  const li = document.getElementById(`mn-sg-${R.taAt}`); if (li) li.scrollIntoView({ block: 'nearest' });
+}
+function taClose(){
+  const box = $('#mn-sugg'), input = $('#mn-name');
+  if (box){ box.hidden = true; box.innerHTML = ''; }
+  if (input){ input.setAttribute('aria-expanded', 'false'); input.removeAttribute('aria-activedescendant'); }
+  const n = $('#mn-sgn'); if (n) n.textContent = '';
+}
+// a picked suggestion fills the form: name, portion, every number (for one portion) and, for a drink, its amount, kind and strength
+function taPick(k){
+  const R = S.sheet, o = R && R.taList && R.taList[k]; if (!o) return;
+  const it = o.it, m = R.manual, v = x => { const n = Math.max(0, +x || 0); return n ? String(Math.round(n * 10) / 10) : ''; }, vals = {};
+  m.name = cutText(o.name, 80); m.portion = cutText(typeof it.portion === 'string' ? it.portion : '', 60);
+  for (const f of NUTR) vals[f] = m[f] = v(it[f]);
+  m.drink = kindOf(it) === 'drink'; m.alc = m.drink && !!it.alcohol; m.amt = m.abv = ''; delete m.dtype;
+  if (m.drink){
+    const ml = Math.round(Math.max(0, +it.ml || 0)), w = waterText(ml);
+    if (ml) m.amt = Math.round(amountIn(w, 'vol', S.settings.unit).n) === ml ? w : `${ml} ml`;
+    if (m.alc && ml && +it.std > 0) m.abv = String(Math.round(it.std * 14 / 0.789 / ml * 1000) / 10);
+    if (!m.alc && typeof it.dtype === 'string' && hydOf(it.dtype) != null) m.dtype = it.dtype;
+  }
+  R.pick = { name: m.name, exact: o.exact, est: o.est, mine: o.mine, quick: o.quick, vals };
+  R.use = null; R.confirmOk = null; setErr(R, '');
+  taClose(); renderSheet();
+  const n = $('#mn-name'); if (n && document.activeElement === n) n.setSelectionRange(n.value.length, n.value.length);
+}
+
 // ===================================================================
 // rendering
 // ===================================================================
@@ -2437,6 +2541,7 @@ function actionsView(){
       ${waterSizes().map(([ml, l]) => `<button type="button" class="wbtn" data-act="water" data-ml="${ml}" id="w-${ml}" aria-label="Add ${l} of water">${l}</button>`).join('')}
       <button type="button" class="wbtn" data-act="waterOther" id="w-other">Other</button>
     </div>
+    <button type="button" class="linkish" data-act="quickCal" id="quickCal">Quick add calories</button>
     <label class="linkish" for="lib" id="libBtn" role="button" tabindex="0" data-file="lib">Use a photo you already took</label>
     <button type="button" class="linkish" data-act="sbPaste" id="sbPaste">Paste from Supper Board</button>
   </section>`;
@@ -2511,7 +2616,8 @@ function factsLabel(t, g){
       `, after your ${cutoffText()} cutoff` : ''}` : `Cutoff for good sleep: ${cutoffText()}`) : ''}
     <div class="frow"><span><b>Drinks</b> <span class="num">${drinks}</span></span></div>
     <div class="rule-s"></div>
-    <p class="foot">Photo and description numbers are estimates. Label and typed numbers are exact unless the entry says otherwise. Adjust a portion when it looks off.</p>
+    <p class="foot">Photo and description numbers are estimates. Label and typed numbers are exact unless the entry says otherwise. Adjust a portion when it looks off.${
+      t.quick > 0 ? `<span id="quickFoot"> ${fmt(t.quick)} cal ${t.quick === t.kcal ? 'are' : 'of these are'} quick adds, with no protein, carbs or fat counted.</span>` : ''}</p>
   </section>`;
 }
 function entryRow(e){
@@ -2528,10 +2634,11 @@ function entryRow(e){
     `<span class="etime num">${timeLabel(e.t)}</span><span class="etitle">${esc(e.title)}<span class="tag fail">not read</span></span>` +
     `<span class="ekcal">!</span><span class="emac">${esc(e.error || "Couldn't read this.")} Tap for options.</span></button>`;
   const tags = [], off = e.items.some(it => it && it.kcalCheck), est = e.src === 'photo' || e.src === 'text' || e.items.some(it => Array.isArray(it.est) && it.est.length);
+  const quick = e.items.length > 0 && e.items.every(quickOnly);
   if (e.reviewed === false) tags.push('<span class="tag tcheck">check</span>');
   if (off) tags.push('<span class="tag fail">numbers off</span>');
   else if (e.reviewed !== false) tags.push(isExact(e) ? '<span class="tag exact">exact</span>' : e.src === 'supperboard' ? '<span class="tag">Supper Board</span>' :
-    est ? '<span class="tag">estimate</span>' : '');
+    quick ? '<span class="tag">quick add</span>' : est ? '<span class="tag">estimate</span>' : '');
   const extra = [];
   if (x.caffeine) extra.push(`${fmt(x.caffeine)} mg caffeine`);
   if (x.std) extra.push(`${fmt1(x.std)} standard ${x.std === 1 ? 'drink' : 'drinks'}`);
@@ -2539,7 +2646,8 @@ function entryRow(e){
     <span class="etime num">${timeLabel(e.t)}</span>
     <span class="etitle">${esc(e.title)}${tags.join('')}</span>
     <span class="ekcal num">${fmt(x.kcal)}</span>
-    <span class="emac num">P ${fmt1(x.protein)} · C ${fmt1(x.carbs)} · F ${fmt1(x.fat)}${extra.length ? ` · ${extra.join(' · ')}` : ''}${e.caption ? ` · “${esc(e.caption)}”` : ''}</span>
+    <span class="emac num">${quick ? 'Calories only' : `P ${fmt1(x.protein)} · C ${fmt1(x.carbs)} · F ${fmt1(x.fat)}`}${extra.length ?
+      ` · ${extra.join(' · ')}` : ''}${e.caption ? ` · “${esc(e.caption)}”` : ''}</span>
   </button>`;
 }
 function logView(date){
@@ -2588,6 +2696,7 @@ function shiftPeriod(n){
   const k = keyOf(d);
   S.statDate = k > todayKey() ? todayKey() : k;
 }
+const macDay = d => !(d.quick > d.kcal * 0.1);
 function aggregate(days){
   const today = todayKey(), list = days.filter(d => d <= today).map(d => ({ date: d, ...dayTotals(d), goal: targetsFor(d) }));
   const logged = list.filter(d => d.logged);
@@ -2595,9 +2704,11 @@ function aggregate(days){
   const done = logged.filter(d => d.date < today), basis = done.length ? done : logged;
   const sum = f => logged.reduce((a, d) => a + d[f], 0);
   const avg = f => basis.length ? basis.reduce((a, d) => a + d[f], 0) / basis.length : 0;
-  return { list, logged, basis, partial: basis.length < logged.length, sum, avg, n: list.length,
+  // protein, carbs and fat leave out days where quick adds (calories only) are over 10% of the calories: their macros aren't known
+  const mac = basis.filter(macDay), avgM = f => mac.length ? mac.reduce((a, d) => a + d[f], 0) / mac.length : null;
+  return { list, logged, basis, partial: basis.length < logged.length, sum, avg, mac, avgM, n: list.length,
     kcalOK: basis.filter(d => d.n && Math.abs(d.kcal - d.goal.kcal) <= d.goal.kcal * 0.1).length,
-    protOK: basis.filter(d => d.n && d.protein >= d.goal.protein).length,
+    protOK: mac.filter(d => d.n && d.protein >= d.goal.protein).length,
     waterOK: basis.filter(d => d.water >= d.goal.water).length,
     dry: list.filter(d => d.logged && d.alc === 0).length, alcDays: logged.filter(d => d.alc > 0).length,
     maxStd: Math.max(0, ...logged.map(d => d.std)), lateCaf: logged.filter(d => d.lateCaf).length,
@@ -2639,6 +2750,46 @@ function delta(now, before, unit, better){
   const cls = !better ? 'dsame' : (better === 'up') === (diff > 0) ? 'dgood' : 'dbad';
   return `<div class="d ${cls}">${diff > 0 ? '▲' : '▼'} ${unit === ' g' ? fmt1(Math.abs(diff)) : fmt(Math.abs(diff))}${unit} vs previous</div>`;
 }
+// The weekly recap: the last 7 finished days and this week so far, each day against the targets in force that day (with its workout
+// extra). Last night's hours (lastNight) belong to yesterday, so yesterday isn't finished until the night is over. Calories, protein and
+// days on target count days with food logged; protein leaves out days mostly made of quick adds (macDay); water counts every logged day.
+function recapOf(days){
+  const list = days.map(d => ({ date: d, ...dayTotals(d), goal: targetsFor(d) })), food = list.filter(d => d.n), mac = food.filter(macDay);
+  const logged = list.filter(d => d.logged), avg = (a, f) => a.length ? a.reduce((x, d) => x + f(d), 0) / a.length : null;
+  const near = d => Math.abs(d.kcal - d.goal.kcal) / (d.goal.kcal || 1), hit = d => macDay(d) && d.protein >= d.goal.protein;
+  const best = food.length > 1 ? [...food].sort((a, b) => (near(a) <= 0.1 ? 0 : 1) - (near(b) <= 0.1 ? 0 : 1) || hit(b) - hit(a) || near(a) - near(b))[0] : null;
+  return { days, food, logged, best, kcal: avg(food, d => d.kcal), kcalGoal: avg(food, d => d.goal.kcal), prot: avg(mac, d => d.protein),
+    protGoal: avg(mac, d => d.goal.protein), water: avg(logged, d => d.water), waterGoal: avg(logged, d => d.goal.water),
+    onTarget: food.filter(d => near(d) <= 0.1).length };
+}
+function recapSay(W){
+  const n = W.food.length;
+  if (!n) return 'Nothing logged in the last 7 days. Your recap fills in as you log.';
+  if (n < 3) return `You logged food on ${plural(n, 'day')} of the last 7, so this is only part of the picture. A few more days fill it in.`;
+  const r = W.kcal / (W.kcalGoal || 1), prot = W.prot != null && W.prot >= W.protGoal * 0.95;
+  if (W.onTarget >= 5) return `A steady week: ${W.onTarget} of ${n} days on target${prot ? ', and your protein was right there too' : ''}.`;
+  if (r < 0.85) return `You averaged under your calorie target${prot ? ' with your protein on track' : ''}, so make sure you're eating enough to feel good.`;
+  if (r > 1.15) return `Calories ran a little above target on average${prot ? ', with your protein on track' : ''}. Each day is a fresh start.`;
+  return `On average you were close to your calorie target${prot ? ' and hit your protein' : ''}. Nice work.`;
+}
+function recapCard(){
+  const now = lastNight() ? shiftKey(todayKey(), -1) : todayKey(), W = recapOf(Array.from({ length: 7 }, (_, i) => shiftKey(now, i - 7)));
+  const md = d => parseKey(d).toLocaleDateString('en-US', { month: 'short', day: 'numeric' });
+  const wd = d => parseKey(d).toLocaleDateString('en-US', { weekday: 'short' });
+  const wk = weekRange(now).filter(d => d < now), T = recapOf(wk);
+  const so = !wk.length ? 'Your week starts today.' : !T.food.length ? `Nothing logged yet (${wd(wk[0])}${wk.length > 1 ? `–${wd(wk[wk.length - 1])}` : ''}).` :
+    `${wd(wk[0])}${wk.length > 1 ? `–${wd(wk[wk.length - 1])}` : ''}: ${plural(T.food.length, 'day')} logged · ${fmt(T.kcal)} cal a day` +
+    `${T.prot != null ? ` · ${fmt1(T.prot)} g protein` : ''} · ${T.onTarget} on target`;
+  const b = W.best;
+  return `<section class="card" id="recap"><h2>Your last 7 days</h2><p class="note num">${md(W.days[0])} – ${md(W.days[6])}</p>
+    <p class="recap-say" id="recapSay">${esc(recapSay(W))}</p>
+    ${W.food.length ? `<div class="stats">${stat(fmt(W.kcal), `cal a day · target ${fmt(W.kcalGoal)}`)}${stat(W.prot == null ? '—' :
+      `${fmt1(W.prot)} g`, W.prot == null ? 'protein (quick adds only)' : `protein a day · target ${fmt(W.protGoal)} g`)}${stat(`${W.onTarget} of ${W.food.length}`,
+      'days within 10% of target')}${stat(waterText(W.water), `water a day · goal ${waterText(W.waterGoal)}`)}</div>` : ''}
+    ${b ? `<p class="note num" id="recapBest"><b>Best day:</b> ${esc(parseKey(b.date).toLocaleDateString('en-US', { weekday: 'long' }))}, ` +
+      `${fmt(b.kcal)} cal${macDay(b) ? ` and ${fmt1(b.protein)} g protein` : ''}.</p>` : ''}
+    <h3>This week so far</h3><p class="note num" id="recapWeek">${esc(so)}</p></section>`;
+}
 function statsView(){
   const days = periodDays(), A = aggregate(days), st = S.settings, mode = S.statMode;
   const head = `<section class="card">
@@ -2649,7 +2800,9 @@ function statsView(){
       `aria-label="Later"${days.includes(todayKey()) ? ' disabled' : ''}>›</button></div>
   </section>`;
   if (mode === 'day') return head + dayStats(days[0]);
-  if (!A.logged.length) return head + `<section class="empty"><h3>Nothing logged in this ${mode}</h3><p>Days you log show up here with calories, macros, water, caffeine and alcohol.</p></section>`;
+  const recap = days.includes(todayKey()) ? recapCard() : '';
+  if (!A.logged.length) return head + recap +
+    `<section class="empty"><h3>Nothing logged in this ${mode}</h3><p>Days you log show up here with calories, macros, water, caffeine and alcohol.</p></section>`;
   // the previous period, for comparisons
   const save = S.statDate; shiftPeriod(-1); const P = aggregate(periodDays()); S.statDate = save;
   const prev = v => P.logged.length ? v : null;
@@ -2665,7 +2818,8 @@ function statsView(){
       tick: ticks(d, i)
     };
   });
-  const p = A.avg('protein') * 4, c = A.avg('carbs') * 4, f = A.avg('fat') * 9, tot = p + c + f || 1;
+  const p = A.avgM('protein') * 4, c = A.avgM('carbs') * 4, f = A.avgM('fat') * 9, tot = p + c + f || 1;
+  const gm = v => v == null ? '—' : `${fmt1(v)} g`, left = A.basis.length - A.mac.length;
   const goalAvg = A.logged.reduce((a, d) => a + d.goal.kcal, 0) / A.logged.length;
   const sec = [];
   sec.push(`<section class="card"><h2>Calories</h2>${chartSvg(kcalPts, goalAvg,
@@ -2676,16 +2830,18 @@ function statsView(){
       null))}${stat(`${A.kcalOK} of ${A.basis.length}`, 'days within 10% of target')}${stat(`${A.logged.length} of ${A.n}`,
       'days logged')}${stat(fmt(A.sum('kcal')), `calories this ${mode}`)}</div></section>`);
   sec.push(`<section class="card"><h2>Macros</h2>
-    <div class="stats">${stat(`${fmt1(A.avg('protein'))} g`, 'protein a day', delta(A.avg('protein'), prev(P.avg('protein')), ' g',
-      'up'))}${stat(`${A.protOK} of ${A.basis.length}`, 'days you hit protein')}${stat(`${fmt1(A.avg('carbs'))} g`,
-      'carbs a day')}${stat(`${fmt1(A.avg('fat'))} g`, 'fat a day')}</div>
-    <h3>Where calories came from</h3><div class="split" role="img" aria-label="Protein ${Math.round(p / tot * 100)}%, ` +
+    <div class="stats">${stat(gm(A.avgM('protein')), 'protein a day', A.mac.length ? delta(A.avgM('protein'), prev(P.avgM('protein')), ' g',
+      'up') : '')}${stat(`${A.protOK} of ${A.mac.length}`, 'days you hit protein')}${stat(gm(A.avgM('carbs')),
+      'carbs a day')}${stat(gm(A.avgM('fat')), 'fat a day')}</div>
+    ${left ? `<p class="note" id="macNote">${A.mac.length ? `Leaves out ${plural(left, 'day')} where` : 'On every day here,'} quick adds ` +
+      `(calories only) are over 10% of the calories, and their protein, carbs and fat aren't known${A.mac.length ? '' : ', so these aren’t averaged'}.</p>` : ''}
+    ${A.mac.length ? `<h3>Where calories came from</h3><div class="split" role="img" aria-label="Protein ${Math.round(p / tot * 100)}%, ` +
       `carbs ${Math.round(c / tot * 100)}%, fat ${Math.round(f / tot * 100)}%"><span style="width:${p / tot * 100}%;background:var(--beet)"></span>` +
       `<span style="width:${c / tot * 100}%;background:var(--grain)"></span><span style="width:${f / tot * 100}%;background:var(--avocado)"></span>` +
       `</div>
     <div class="legend"><span><i style="background:var(--beet)"></i>Protein ${Math.round(p / tot * 100)}%</span><span>` +
       `<i style="background:var(--grain)"></i>Carbs ${Math.round(c / tot * 100)}%</span><span><i style="background:var(--avocado)">` +
-      `</i>Fat ${Math.round(f / tot * 100)}%</span></div>
+      `</i>Fat ${Math.round(f / tot * 100)}%</span></div>` : ''}
     ${st.extras ? `<div class="stats">${stat(`${fmt(A.avg('fiber'))} g`, 'fiber a day')}${stat(`${fmt(A.avg('sugar'))} g`,
       'sugar a day')}${stat(`${fmt(A.avg('sodium'))} mg`, 'sodium a day')}</div>` : ''}</section>`);
   const fromPct = A.sum('water') ? Math.round(A.sum('fromDrinks') / A.sum('water') * 100) : 0;
@@ -2709,7 +2865,7 @@ function statsView(){
     fmt(A.logged.length ? A.logged[0].goal.caffeine : st.caffeineMax)} mg`)}${stat(String(A.lateCaf),
     `days with caffeine after ${cutoffText()}`)}${stat(`${fmt(Math.max(0, ...A.logged.map(d => d.caffeine)))} mg`,
     'most in a day')}</div></section>`);
-  return head + sec.join('');
+  return head + recap + sec.join('');
 }
 function waterStreak(){
   let n = 0, d = todayKey();
@@ -3139,7 +3295,7 @@ function renderSheet(first){
   let sel = null; try { if (fid && a.setSelectionRange && typeof a.selectionStart === 'number') sel = [a.selectionStart, a.selectionEnd]; } catch (e){}
   const top = panelEl.scrollTop;
   setPanel(R.kind === 'reading' ? readingSheet(R) : R.kind === 'edit' ? editSheet(R) : R.kind === 'label' ? labelSheet(R) : R.kind === 'describe' ? describeSheet(R)
-    : R.kind === 'drinks' ? drinksSheet() : R.kind === 'waterOther' ? waterSheet(R) : R.kind === 'coach' ? coachSheet(R) : R.kind === 'failed' ?
+    : R.kind === 'quickCal' ? quickCalSheet(R) : R.kind === 'drinks' ? drinksSheet() : R.kind === 'waterOther' ? waterSheet(R) : R.kind === 'coach' ? coachSheet(R) : R.kind === 'failed' ?
       failedSheet(R) : R.kind === 'photo' ? photoSheet(R) : R.kind === 'sb' ? sbSheet(R) : R.kind === 'sbPaste' ? sbPasteSheet(R) : '');
   if (!first) panelEl.scrollTop = top;
   if (fid){ const el = document.getElementById(fid); if (el){ el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch (e){} } }
@@ -3443,6 +3599,12 @@ const swapNote = R => {
   const what = f.e.src === 'text' ? 'description' : f.e.src === 'label' ? 'label photo' : 'photo';
   return `<p class="note" id="ds-swap">This takes the place of the ${what}, at its day, time and meal. The ${what} stays in your log until this is added.</p>`;
 };
+// the name box as a combobox: suggestions from your log show in the page flow under it, so they push the form down instead of covering it
+const taBox = m => `<label class="fld" for="mn-name"><span>What is it?</span><input id="mn-name" data-mf="name" autocomplete="off" maxlength="80" ` +
+  `data-autofocus role="combobox" aria-autocomplete="list" aria-expanded="false" aria-controls="mn-sugg" value="${esc(m.name || '')}"></label>` +
+  `<ul class="sugg" id="mn-sugg" role="listbox" aria-label="From your log" hidden></ul><span class="vh" id="mn-sgn" role="status"></span>`;
+const pickNote = p => `From your log${p.quick ? ', calories only' : p.exact ? ', exact numbers' : p.est.length ? ', estimated numbers' : p.mine ? ', your numbers' : ''}. ` +
+  'Change anything before you add it.';
 function describeSheet(R){
   if (R.mode === 'manual' || !S.apiKey){
     const m = R.manual, ex = S.settings.extras;
@@ -3450,7 +3612,10 @@ function describeSheet(R){
       `inputmode="${mode}" ` : ''}autocomplete="off" value="${esc(m[k] || '')}"${k === 'name' ? ' maxlength="80" data-autofocus' : ''}></label>`;
     return `${head('Enter the numbers')}
       <p class="note">${R.sb ? `You ate ${esc(sbPortion(R.sb.p, R.sb.servings))}. Enter the numbers for what you ate.` : 'Exact numbers, for anything with a nutrition label or a recipe you know.'}</p>
-      ${f('name', 'What is it?', '')}
+      ${R.sb ? f('name', 'What is it?', '') : taBox(m)}
+      ${R.pick ? `<p class="note" id="mn-from">${esc(pickNote(R.pick))}</p>` +
+        `<label class="fld" for="mn-portion"><span>Portion</span><input id="mn-portion" data-mf="portion" autocomplete="off" maxlength="60" ` +
+        `value="${esc(m.portion || '')}"></label>` : ''}
       <div class="tgrid">${f('kcal', 'Calories', 'decimal')}${f('protein', 'Protein (g)', 'decimal')}${f('carbs', 'Carbs (g)',
         'decimal')}${f('fat', 'Fat (g)', 'decimal')}${ex ? f('fiber', 'Fiber (g)', 'decimal') + f('sugar', 'Sugar (g)', 'decimal') + f('sodium',
         'Sodium (mg)', 'decimal') : ''}${S.settings.caffeine ? f('caffeine', 'Caffeine (mg)', 'decimal') : ''}</div>
@@ -3493,6 +3658,37 @@ function describeSheet(R){
     ${errP(R.error, R.errorFor)}${swapNote(R)}
     <button type="button" class="primary" data-act="readText" id="ds-read">${navigator.onLine === false || S.settings.quick ? 'Add it' : 'Read it'}</button>
     <button type="button" class="linkish" data-act="manualMode" id="ds-manual">Enter the numbers myself</button>`;
+}
+// Quick add: only the calories (from a menu, say). The item is marked calories-only so the self-check doesn't flag its missing macros
+// and Stats leave a day mostly made of quick adds out of the protein, carbs and fat averages.
+function quickCalSheet(R){
+  return `${head('Quick add calories')}
+    <p class="note">For when you only know the calories, like from a menu. Protein, carbs and fat are left out, not counted as 0.</p>
+    <label class="fld" for="qc-kcal"><span>Calories</span><input id="qc-kcal" data-bind="kcal" inputmode="decimal" autocomplete="off" ` +
+      `value="${esc(R.kcal)}" data-autofocus></label>
+    <label class="fld" for="qc-name"><span>Name (optional)</span><input id="qc-name" data-bind="name" autocomplete="off" maxlength="80" ` +
+      `placeholder="Quick add" value="${esc(R.name)}"></label>
+    ${dayChips(R)}<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
+      `<button type="button" class="chip" data-act="manualMeal" data-v="${k}" aria-pressed="${R.meal === k}" id="qm-${k}">${l}</button>`).join('')}</div>
+    ${errP(R.error, R.errorFor)}
+    <button type="button" class="primary" data-act="addQuickCal" id="qc-add">Add to ${esc(dayWord(R.date || S.date))}</button>`;
+}
+function addQuickCal(R){
+  const raw = String(R.kcal || '').trim(), c = raw ? nutrCheck('kcal', raw) : { n: 0 }, fail = (msg, id) => { setErr(R, msg, id); renderSheet(); };
+  if (!raw) return fail('Enter the calories.', 'qc-kcal');
+  if (isNaN(c.n)) return fail(c.err, 'qc-kcal');
+  if (!(c.n > 0)) return fail('Enter calories above 0.', 'qc-kcal');
+  const name = cutText(String(R.name || '').trim(), 80) || 'Quick add', it = { name, portion: '', kind: 'food', ml: 0, kcalOnly: true };
+  for (const k of NUTR) it[k] = 0;
+  it.kcal = c.n;
+  const big = overLogged(it);
+  if (big && big.max) return fail(loggedMax(it, big), 'qc-kcal');
+  const ask = [fracTyped('kcal', raw) && fracAsk('kcal', raw, it.kcal), big && loggedAsk(it, big)].filter(Boolean), sig = String(it.kcal);
+  if (ask.length && R.confirmOk !== sig){ R.confirmOk = sig; return fail(`${ask.join(' ')} Tap Add again to log it.`, 'qc-add'); }
+  const date = R.date || S.date;
+  const e = makeEntry(date, 'meal', [it], { title: cutText(name, 40), desc: '', meal: R.meal, src: 'manual', exact: false, reviewed: true });
+  closeSheet(); addEntry(date, e, true);
+  if (findEntry(e.id)) toast(`Added ${e.title}, ${fmt(it.kcal)} cal${date !== S.date ? `, to ${dayWord(date)}` : ''}`, () => removeEntry(e.id));
 }
 function drinksSheet(){
   return `${head('Add a drink')}
@@ -4760,6 +4956,9 @@ document.addEventListener('click', ev => {
     }
     case 'describe': openSheet(lateStart({ kind: 'describe', mode: S.apiKey ? 'ai' : 'manual', text: '', error: '', meal: mealFor(new Date()), manual: {} })); break;
     case 'manualMode': R.mode = 'manual'; R.error = ''; renderSheet(true); break;
+    case 'taPick': taPick(i); break;
+    case 'quickCal': openSheet(lateStart({ kind: 'quickCal', kcal: '', name: '', error: '', meal: mealFor(new Date()) })); break;
+    case 'addQuickCal': addQuickCal(R); break;
     case 'aiMode': R.mode = 'ai'; R.error = ''; R.ask = null; renderSheet(true); break;
     case 'manualMeal': R.meal = b.dataset.v; R.mealSet = true; renderSheet(); break;
     case 'lateDay':
@@ -4822,7 +5021,8 @@ document.addEventListener('click', ev => {
           abv = v.n;
         }
       } else if (!n('kcal') && !n('protein') && !n('carbs') && !n('fat')){ setErr(R, 'Enter at least the calories.', 'mn-kcal'); renderSheet(); break; }
-      const it = { name: cutText(m.name.trim(), 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : drink ? waterText(ml) : '', kind: drink ? 'drink' : 'food', ml };
+      const typedP = R.sb ? '' : cutText(String(m.portion || '').trim(), 60), pick = !R.sb && R.pick && norm(R.pick.name) === norm(m.name) ? R.pick : null;
+      const it = { name: cutText(m.name.trim(), 80), portion: R.sb ? sbPortion(R.sb.p, R.sb.servings) : typedP || (drink ? waterText(ml) : ''), kind: drink ? 'drink' : 'food', ml };
       if (drink) it.dtype = abv ? 'other' : m.dtype || dtypeGuess(it.name);
       if (abv){ it.alcohol = true; it.std = Math.round(ml * abv / 100 * 0.789 / 14 * 100) / 100; }
       for (const k of NUTR) it[k] = n(k);
@@ -4831,12 +5031,17 @@ document.addEventListener('click', ev => {
       const why = typedChecks(it, ml, abv, k => !!String(m[k] || '').trim()), sig = JSON.stringify([ml, abv, ...ITEM_NUM.map(k => it[k])]);
       why.text.unshift(...NUTR.filter(k => fracTyped(k, m[k] || '')).map(k => fracAsk(k, m[k], it[k])));
       if (use) it.est = use.est; // "Use N cal" is an estimate: the entry isn't exact and the item says which numbers were estimated
+      // picked from your log: numbers left as they came keep their estimated mark; typed-over ones are yours
+      const kept = pick ? NUTR.filter(k => String(m[k] || '') === pick.vals[k]) : [];
+      if (pick && !use){ const est = pick.est.filter(k => kept.includes(k) && it[k] > 0); if (est.length) it.est = est; }
+      if (pick && pick.mine && kept.length === NUTR.length) it.mine = true;
+      if (pick && pick.quick && !drink && !(it.protein || it.carbs || it.fat)) it.kcalOnly = true; // a quick add picked again stays calories-only
       if (why.text.length && R.confirmOk !== sig && !use){
         R.confirmOk = sig; R.use = why.use; setErr(R, `${why.text.join(' ')} Tap Add again to log it${why.use ? ' as typed' : ''}.`, 'mn-add'); renderSheet(); break;
       }
       const date = R.sb ? R.sb.date : R.date || S.date, sb = R.sb, old = R.replaces;
-      const e = makeEntry(date, it.kind === 'water' ? 'water' : drink ? 'drink' : 'meal', [it], { title: cutText(it.name, sb ? 80 : 40), desc: '', meal: R.meal, src: sb ? 'supperboard' : 'manual',
-        exact: !sb && !use && !why.text.length, reviewed: true }); // a question it was logged past: not exact
+      const e = makeEntry(date, it.kind === 'water' ? 'water' : drink ? 'drink' : 'meal', [it], { title: cutText(it.name, sb ? 80 : 40), desc: '', meal: R.meal,
+        src: sb ? 'supperboard' : pick ? 'recent' : 'manual', exact: !sb && !use && !why.text.length && (!pick || pick.exact), reviewed: true }); // a question it was logged past: not exact
       if (use) e.note = use.note;
       if (drink) delete e.meal;
       if (R.t) e.t = R.t;
@@ -5294,6 +5499,7 @@ document.addEventListener('input', ev => {
     if (R.use){ R.use = null; const u = $('#mn-usebox'); if (u) u.remove(); }
     if (t.dataset.mf === 'name' && !R.manual.dtype) document.querySelectorAll('#sheet [data-act="manualDt"]').forEach(c =>
       c.setAttribute('aria-pressed', String(c.dataset.v === dtypeGuess(t.value))));
+    if (t.id === 'mn-name') taShow(t);
     return;
   }
   if (t.dataset.f && R.kind === 'edit'){
@@ -5343,6 +5549,12 @@ document.addEventListener('change', ev => {
 document.addEventListener('keydown', ev => {
   const t = ev.target;
   if ((ev.key === 'Enter' || ev.key === ' ') && t.dataset && t.dataset.file && t.tagName === 'LABEL'){ ev.preventDefault(); document.getElementById(t.dataset.file).click(); return; }
+  if (t.id === 'mn-name' && t.getAttribute('role') === 'combobox' && ['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(ev.key)){
+    const open = t.getAttribute('aria-expanded') === 'true', R = S.sheet;
+    if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp'){ ev.preventDefault(); if (!open) taShow(t); taMove(t, ev.key === 'ArrowDown' ? 1 : -1); return; }
+    if (open && ev.key === 'Escape'){ ev.preventDefault(); taClose(); return; }
+    if (open && ev.key === 'Enter' && R && R.taAt >= 0){ ev.preventDefault(); taPick(R.taAt); return; }
+  }
   if (ev.key === 'Tab' && S.sheet){ // keep keyboard focus inside the open sheet
     const f = [...panelEl.querySelectorAll('button, input, textarea, select, summary, a[href], [tabindex]:not([tabindex="-1"])')].filter(x => !x.disabled && x.offsetParent !== null);
     const i = f.indexOf(document.activeElement);
@@ -5357,6 +5569,9 @@ document.addEventListener('keydown', ev => {
   if (ev.key === 'Enter' && t.id === 'caption'){ ev.preventDefault(); t.blur(); }
   if (ev.key === 'Enter' && (t.id === 'ib-pass' || t.id === 'ib-email')){ ev.preventDefault(); if (t.id === 'ib-email') $('#ib-pass') && $('#ib-pass').focus(); else ibEmail(); }
 });
+// a tap on a suggestion leaves focus (and the keyboard) in the name box; leaving the box closes the list
+document.addEventListener('mousedown', ev => { if (ev.target.closest && ev.target.closest('.sugg')) ev.preventDefault(); });
+document.addEventListener('focusout', ev => { if (ev.target.id === 'mn-name') setTimeout(() => { if (ev.target.isConnected && document.activeElement !== ev.target) taClose(); }, 150); });
 document.addEventListener('focusout', () => {
   setTimeout(() => {
     const a = document.activeElement;

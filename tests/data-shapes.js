@@ -45,6 +45,7 @@ const FIELDS = [
   { f: 'exact', entry: () => false, item: () => false },
   { f: 'est', item: () => [] },
   { f: 'kcalCheck', item: () => false },
+  { f: 'kcalOnly', item: () => false },
   { f: 'alcohol', item: () => false },
   { f: 'std', item: () => 0 },
   { f: 'caffeine', item: () => 0 },
@@ -75,6 +76,8 @@ const SHAPES = {
     mult: 2.5, mine: true })], src: 'label', exact: true, reviewed: true, confidence: 'medium', note: 'Not on the label, estimated: fiber.' },
   supper: { type: 'meal', meal: 'dinner', title: 'Chili', desc: '', caption: '', items: [{ ...food('Chili', 12160 / 12), mult: 12 }], src: 'supperboard',
     sbId: 'sb-chili', exact: false, reviewed: true },
+  quick: { type: 'meal', meal: 'dinner', title: 'Pad thai', desc: '', caption: '', items: [food('Pad thai', 1250, { protein: 0, carbs: 0, fat: 0, fiber: 0,
+    sugar: 0, sodium: 0, kcalOnly: true })], src: 'manual', exact: false, reviewed: true },
   snap: { type: 'meal', meal: 'lunch', title: 'Photo', desc: '', caption: 'with fries', src: 'photo', status: 'failed', error: "Claude couldn't read it.",
     items: [] }
 };
