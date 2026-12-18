@@ -11,7 +11,7 @@ const HELPERS = new Set(['run-all.js', 'fbmock.js']);
 const GUARD = path.join(__dirname, '_cspguard.js');
 const files = fs.readdirSync(__dirname).filter(f => f.endsWith('.js') && !HELPERS.has(f) && !f.startsWith('_')).sort();
 // the longest files start first, so the side-by-side run isn't left waiting on one of them at the end
-const LONG = ['restore-props.js', 'data-shapes.js', 'hunt.js', 'xss.js', 'retry.js'];
+const LONG = ['save-failures.js', 'restore-props.js', 'data-shapes.js', 'hunt.js', 'xss.js', 'retry.js'];
 const order = [...LONG.filter(f => files.includes(f)), ...files.filter(f => !LONG.includes(f))];
 const JOBS = Math.max(1, Math.min(8, parseInt(process.env.FUELLOG_TEST_JOBS, 10) || 3));
 const BASE = 20000 + Math.floor(Math.random() * 20000);

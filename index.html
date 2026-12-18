@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-8Ruv673GAXSuygqnXrEyHSm5F/MX1mN5OdDoX0yMtyQ=' https://www.gstatic.com https://apis.google.com;
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-BHjeX8HDd7T1vwn2QTjLAclDmFUgoR0I327X2BwP/tk=' https://www.gstatic.com https://apis.google.com;
   connect-src 'self' https://api.anthropic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;
   img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src https://meal-planning-a2cb7.firebaseapp.com;
   worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
@@ -67,6 +67,7 @@ body.locked{overflow:hidden}
 [hidden]{display:none!important}
 .wrap{max-width:560px;margin:0 auto;padding-inline:16px;padding-block:14px calc(72px + env(safe-area-inset-bottom,0px));display:flex;flex-direction:column;gap:16px}
 #view{display:flex;flex-direction:column;gap:16px;min-width:0}
+#unsavedSlot:empty{display:none}
 h1,h2,h3{font-family:var(--display);margin:0;text-wrap:balance;min-width:0;overflow-wrap:anywhere}
 p{margin:0}
 .num{font-variant-numeric:tabular-nums}
@@ -513,6 +514,7 @@ body.locked .sh-panel{max-height:min(92%,calc(100% - max(5.5rem, var(--toast-h,0
       <button type="button" id="tab-settings" data-tab="settings">Settings</button>
     </nav>
   </header>
+  <div id="unsavedSlot"></div>
   <main id="view"><p class="note">Opening your log…</p><p class="boot-slow" id="bootSlow">Fuel Log is taking too long to start. Your log is
     still stored on this phone. <a href="">Reload Fuel Log</a>. If it still doesn't open, update your browser (on iPhone, update iOS), then try again.</p></main>
 </div>
@@ -919,21 +921,34 @@ function idb(){
 }
 function resetDB(){ const p = dbp; dbp = null; if (p) p.then(d => { try { d.close(); } catch (e){} }, () => {}); }
 const roError = () => Object.assign(new Error('Fuel Log is read-only: the log did not open'), { name: 'ReadOnly' });
+// a write that never finishes (storage stuck) is given up after SAVE_MS: it is aborted and reported as failed, so the change is marked as
+// not saved and Try again can store it on a fresh connection; out is what the transaction resolves to
+const SAVE_MS = 15000;
+function txEnd(t, out, why){
+  return new Promise((res, rej) => {
+    let over = false;
+    const end = (ok, v) => { if (over) return; over = true; clearTimeout(to); (ok ? res : rej)(v); };
+    const to = setTimeout(() => {
+      end(false, Object.assign(new Error('The save took too long'), { name: 'TimeoutError' }));
+      try { t.abort(); } catch (e){}
+      resetDB();
+    }, SAVE_MS);
+    t.oncomplete = () => end(true, out());
+    t.onerror = () => end(false, why() || t.error);
+    t.onabort = () => end(false, why() || t.error || new Error('save aborted'));
+  });
+}
 async function idbPut(store, key, val){
   if (readOnly) throw roError();
-  const d = await idb();
-  return new Promise((res, rej) => {
-    const t = d.transaction(store, 'readwrite');
-    t.objectStore(store).put(val, key);
-    t.oncomplete = () => res();
-    t.onerror = () => rej(t.error);
-    t.onabort = () => rej(t.error);
-  });
+  const d = await idb(), t = d.transaction(store, 'readwrite'), done = txEnd(t, () => undefined, () => null);
+  try { t.objectStore(store).put(val, key); } catch (e){ done.catch(() => {}); try { t.abort(); } catch (x){} throw e; }
+  return done;
 }
 async function idbDel(store, key){
   if (readOnly) throw roError();
-  const d = await idb();
-  return new Promise((res, rej) => { const t = d.transaction(store, 'readwrite'); t.objectStore(store).delete(key); t.oncomplete = () => res(); t.onerror = t.onabort = () => rej(t.error); });
+  const d = await idb(), t = d.transaction(store, 'readwrite'), done = txEnd(t, () => undefined, () => null);
+  try { t.objectStore(store).delete(key); } catch (e){ done.catch(() => {}); try { t.abort(); } catch (x){} throw e; }
+  return done;
 }
 async function idbAll(store){
   const d = await idb();
@@ -945,14 +960,14 @@ async function idbAll(store){
 // place), and the Not saved banner stays on every tab until a save of those changes works. unsaved holds the days and saved values that
 // may hold changes the phone didn't store (a day is checked against what was last stored; a value, kv key → the value last tried; a queued
 // photo or description, its id while it is still waiting here).
-const unsaved = { days: new Set(), kv: new Map(), q: new Set() }, kvTry = new Map();
+const unsaved = { days: new Set(), kv: new Map(), q: new Set(), qDel: new Set() }, kvTry = new Map();
 const RO_MSG = "Your log didn't open, so nothing was saved. Close Fuel Log completely and reopen it.";
 const FAIL_MSG = "Couldn't save on this phone. Check that the browser isn't in private mode, and that the phone has free space.";
 const failSave = () => {
   S.storeOK = false;
   const el = $('#toast'), msg = readOnly ? RO_MSG : FAIL_MSG;
   if (!(el && !el.hidden && el.textContent === msg)) toast(msg);
-  render();
+  render(); showUnsaved();
 };
 const dayDirty = d => {
   const b = dayBase.get(d) || daySnap(null), n = daySnap(S.days.get(d));
@@ -961,7 +976,16 @@ const dayDirty = d => {
 function unsavedCount(){
   for (const d of unsaved.days) if (!dayDirty(d)) unsaved.days.delete(d);
   for (const id of unsaved.q) if (!S.queue.some(q => q.id === id)) unsaved.q.delete(id);
-  return unsaved.days.size + unsaved.kv.size + unsaved.q.size;
+  for (const id of unsaved.qDel) if (S.queue.some(q => q.id === id)) unsaved.qDel.delete(id);
+  return unsaved.days.size + unsaved.kv.size + unsaved.q.size + unsaved.qDel.size;
+}
+// a save that worked may have stored what an earlier failed one couldn't: the banner goes once nothing is left unsaved
+const savedNow = () => { if (document.getElementById('unsaved') && !unsavedCount()) showUnsaved(); };
+// the banner has its own place above the view, so it shows even while a box in the view is being typed in (render waits then)
+function showUnsaved(){
+  const el = $('#unsavedSlot'); if (!el) return;
+  const h = S.readOnly ? '' : unsavedView();
+  if (el.innerHTML !== h) el.innerHTML = h;
 }
 function unsavedView(){
   if (readOnly || !unsavedCount()) return '';
@@ -971,8 +995,9 @@ function unsavedView(){
     `<button type="button" class="btn sm" data-act="backup" id="unsavedBackup">Save a backup</button></div></div>`;
 }
 async function retrySave(){
-  const days = [...unsaved.days], kv = [...unsaved.kv], qs = S.queue.filter(q => unsaved.q.has(q.id));
-  const r = await Promise.all([saveDays(days), ...kv.map(([k, v]) => saveKV(k, v)), ...qs.map(q => putQ(q).catch(() => { failSave(); return false; }))]);
+  const days = [...unsaved.days], kv = [...unsaved.kv], qs = S.queue.filter(q => unsaved.q.has(q.id)), gone = [...unsaved.qDel];
+  const r = await Promise.all([saveDays(days), ...kv.map(([k, v]) => saveKV(k, v)), ...qs.map(q => putQ(q).catch(() => { failSave(); return false; })),
+    ...gone.map(id => dequeue(id))]);
   render();
   if (r.every(Boolean)) toast('Saved');
 }
@@ -1013,52 +1038,51 @@ const wrote = p => { saveGen++; lastWrite = Promise.all([lastWrite, p.catch(() =
 async function idbTx(store, fn){
   if (readOnly) throw roError();
   const d = await idb();
-  return new Promise((res, rej) => {
-    let err = null;
-    const t = d.transaction(store, 'readwrite');
-    const on = (rq, cb) => { rq.onsuccess = ev => { try { cb(ev.target.result); } catch (e){ err = err || e; try { t.abort(); } catch (x){} } }; };
-    const out = fn(t.objectStore(store), on);
-    t.oncomplete = () => res(out);
-    t.onerror = () => rej(err || t.error);
-    t.onabort = () => rej(err || t.error || new Error('save aborted'));
-  });
+  let err = null;
+  const t = d.transaction(store, 'readwrite');
+  const on = (rq, cb) => { rq.onsuccess = ev => { try { cb(ev.target.result); } catch (e){ err = err || e; try { t.abort(); } catch (x){} } }; };
+  let out;
+  const done = txEnd(t, () => out, () => err);
+  try { out = fn(t.objectStore(store), on); } catch (e){ done.catch(() => {}); try { t.abort(); } catch (x){} throw e; }
+  return done;
 }
 // saves these days in one transaction; returns a promise that says whether they were stored. lastSave holds the newest one (the
-// Supper Board hook waits on it). A failed save leaves its changes marked as unsaved, so the next save of that day tries them again.
+// Supper Board hook waits on it). Day saves run one after another, and each works out what changed when it runs, from what the saves
+// before it stored (dayBase moves only when a save works): so after a failed save, the next save of that day carries its changes too.
+let dayChain = Promise.resolve();
 function saveDays(dates){
-  const jobs = [];
-  for (const date of new Set(dates)){
-    const d = S.days.get(date), base = dayBase.get(date) || daySnap(null), next = daySnap(d);
-    const df = diffList(base.ids, d ? d.entries : [], eid), train = next.train, tr = train !== base.train;
-    dayBase.set(date, next);
-    if (d && !d.entries.length && d.train == null) S.days.delete(date);
-    if (df.ups.size || df.dels.size || tr) jobs.push({ date, base, next, df, train, tr });
-  }
-  const p = !jobs.length ? Promise.resolve([]) : wrote(idbTx('days', (s, on) => jobs.map(j => {
-    const r = { date: j.date, other: false };
-    on(s.get(j.date), v => {
-      const had = v && Array.isArray(v.entries) ? v : null;
-      const entries = applyList(had ? had.entries : [], j.df, eid).sort(byT);
-      const train = j.tr ? j.train : had && typeof had.train === 'boolean' ? had.train : undefined;
-      if (!entries.length && train == null) s.delete(j.date); else s.put({ date: j.date, entries, train }, j.date);
-      r.other = train !== j.train || entries.length !== j.next.ids.size || keyed(entries, eid).some(([k, e]) => j.next.ids.get(k) !== J(e));
-    });
-    return r;
-  })));
+  const want = [...new Set(dates)];
+  const step = () => {
+    const jobs = [];
+    for (const date of want){
+      const d = S.days.get(date), base = dayBase.get(date) || daySnap(null), next = daySnap(d);
+      const df = diffList(base.ids, d ? d.entries : [], eid), train = next.train, tr = train !== base.train;
+      if (d && !d.entries.length && d.train == null) S.days.delete(date);
+      if (df.ups.size || df.dels.size || tr) jobs.push({ date, next, df, train, tr });
+    }
+    if (!jobs.length) return Promise.resolve([]);
+    return idbTx('days', (s, on) => jobs.map(j => {
+      const r = { date: j.date, other: false };
+      on(s.get(j.date), v => {
+        const had = v && Array.isArray(v.entries) ? v : null;
+        const entries = applyList(had ? had.entries : [], j.df, eid).sort(byT);
+        const train = j.tr ? j.train : had && typeof had.train === 'boolean' ? had.train : undefined;
+        if (!entries.length && train == null) s.delete(j.date); else s.put({ date: j.date, entries, train }, j.date);
+        r.other = train !== j.train || entries.length !== j.next.ids.size || keyed(entries, eid).some(([k, e]) => j.next.ids.get(k) !== J(e));
+      });
+      return r;
+    })).then(rs => { jobs.forEach(j => dayBase.set(j.date, j.next)); return rs; });
+  };
+  const p = wrote(dayChain.then(step, step));
+  dayChain = p.catch(() => {});
   return lastSave = p.then(rs => {
     if (rs.length) post('days', rs.length > 20 ? null : rs.map(r => r.date));
     const other = rs.filter(r => r.other).map(r => r.date);
     if (other.length) markStale('days', other);
-    return true;
-  }, () => { jobs.forEach(j => { unsaveDay(j); unsaved.days.add(j.date); }); failSave(); return false; });
+    savedNow(); return true;
+  }, () => { want.forEach(d => unsaved.days.add(d)); failSave(); return false; });
 }
 const saveDay = date => saveDays([date]);
-function unsaveDay(j){
-  const cur = dayBase.get(j.date); if (!cur) return;
-  for (const id of j.df.dels) if (!cur.ids.has(id)) cur.ids.set(id, j.base.ids.get(id));
-  for (const [id, x] of j.df.ups) if (cur.ids.get(id) === J(x)){ if (j.base.ids.has(id)) cur.ids.set(id, j.base.ids.get(id)); else cur.ids.delete(id); }
-  if (j.tr && cur.train === j.train) cur.train = j.base.train;
-}
 // saved values (kv store), each as this copy last read or saved it. Lists merge by id, meta and foods by key, sbImported as a set;
 // the rest (settings, API key, inbox sign-in) are one value each, and the newest save wins.
 const kvBase = new Map();
@@ -1081,21 +1105,29 @@ function kvMerge(k, base, mine, stored){
   }
   return mine;
 }
-// resolves to whether it was stored
-function saveKV(k, v){
-  if (k === 'settings') noteTargets(v);
-  const base = kvBase.get(k), mine = v === undefined ? undefined : clone(v), n = (kvTry.get(k) || 0) + 1;
-  kvBase.set(k, mine); kvTry.set(k, n);
-  const p = wrote(idbTx('kv', (s, on) => { const r = { other: false };
-    on(s.get(k), v => { const out = kvMerge(k, base, mine, v); s.put(out, k); r.other = J(out) !== J(mine); });
-    return r; }));
-  return p.then(r => { post('kv', k); if (r.other) markStale('kv', [k]); if (kvTry.get(k) === n) unsaved.kv.delete(k); return true; }, () => {
-    if (kvBase.get(k) === mine) kvBase.set(k, base);
+// Saves of one key run one after another, each merging from what the save before it stored (kvBase moves only when a save works): so
+// when one fails, the next save of that key carries its change as well, and the key stays not saved until a save of the newest value works.
+// Resolves to whether it was stored.
+const kvChain = new Map();
+function kvRun(k, n, mine, work){
+  const step = () => work(kvBase.get(k)).then(r => { kvBase.set(k, mine); return r; });
+  const p = wrote((kvChain.get(k) || Promise.resolve()).then(step, step));
+  kvChain.set(k, p.catch(() => {}));
+  return p.then(r => { post('kv', k); if (r && r.other) markStale('kv', [k]); if (kvTry.get(k) === n) unsaved.kv.delete(k); savedNow(); return true; }, () => {
     if (kvTry.get(k) === n) unsaved.kv.set(k, mine);
     failSave(); return false;
   });
 }
-async function delKV(k){ kvBase.delete(k); try { await wrote(idbDel('kv', k)); post('kv', k); } catch (e){} }
+function saveKV(k, v){
+  if (v === undefined) return delKV(k);
+  if (k === 'settings') noteTargets(v);
+  const mine = clone(v), n = (kvTry.get(k) || 0) + 1;
+  kvTry.set(k, n);
+  return kvRun(k, n, mine, base => idbTx('kv', (s, on) => { const r = { other: false };
+    on(s.get(k), v => { const out = kvMerge(k, base, mine, v); s.put(out, k); r.other = J(out) !== J(mine); });
+    return r; }));
+}
+function delKV(k){ const n = (kvTry.get(k) || 0) + 1; kvTry.set(k, n); return kvRun(k, n, undefined, () => idbDel('kv', k)); }
 const saveSettings = () => { S.meta.settingsSaved = true; return Promise.all([saveKV('settings', S.settings), saveKV('meta', S.meta)]).then(r => r.every(Boolean)); };
 const saveMeta = () => saveKV('meta', S.meta);
 
@@ -1708,7 +1740,10 @@ async function ask({ content, schema, effort = 'medium', signal }){
   try { return JSON.parse(block.text); } catch (e){ throw { kind: 'bad' }; }
 }
 function classify(e, A){
-  const detail = (e && e.error && e.error.error && e.error.error.message) || '';
+  // the API's own message, else the start of a plain-text answer (a network filter's 403 page)
+  const b = e && e.error, str = v => typeof v === 'string' && v.trim() ? v.trim() : '';
+  const detail = (str(b && b.error && b.error.message) || str(b && b.error) || str(b && b.message) || (e && e.status && typeof e.message === 'string' &&
+    str(e.message.replace(/^\d{3}\s*/, '').replace(/^status code \(no body\)$/, ''))) || '').slice(0, 160);
   if (e instanceof A.APIUserAbortError) return { kind: 'cancel' };
   if (e instanceof A.AuthenticationError) return { kind: 'auth', detail };
   if (e instanceof A.PermissionDeniedError) return { kind: 'perm', detail };
@@ -1726,6 +1761,8 @@ function errText(err, ctx){
       ctx === 'photo' ? 'read photos' : 'read photos and descriptions'}.`
     : k === 'offline' ? (asked ? 'No connection right now. Try again when you’re back online.' : "No connection right now. It'll be read when you're back online.")
     : k === 'auth' ? "Your API key didn't work. Check it in Settings."
+    : k === 'perm' && /network|policy|proxy|firewall/i.test(err.detail || '') ? `The network you're on blocks Claude${d}. Try again on another ` +
+      'Wi-Fi or on mobile data.'
     : k === 'perm' ? `Your API key isn't allowed to do this. Check it in the Anthropic Console.${d}`
     : k === 'rate' ? 'Too many requests right now. Try again in a minute.'
     : k === 'badreq' ? `Claude couldn't take that request.${d}`
@@ -1918,12 +1955,17 @@ function toJpeg(file, max = 1568){
 // qGone: removed by this copy, so a read that raced the removal doesn't bring it back
 const qHere = new Set(), qGone = new Set();
 async function putQ(q){
-  qGone.delete(q.id); qHere.add(q.id);
+  qGone.delete(q.id); qHere.add(q.id); unsaved.qDel.delete(q.id);
   try { await wrote(idbPut('queue', q.id, q)); } catch (e){ unsaved.q.add(q.id); throw e; }
-  qHere.delete(q.id); unsaved.q.delete(q.id); post('queue', q.id); return true;
+  qHere.delete(q.id); unsaved.q.delete(q.id); post('queue', q.id); savedNow(); return true;
 }
 async function enqueue(q){ S.queue.push(q); try { return await putQ(q); } catch (e){ failSave(); return false; } }
-async function dequeue(id){ S.queue = S.queue.filter(q => q.id !== id); qGone.add(id); try { await wrote(idbDel('queue', id)); post('queue', id); } catch (e){} }
+// a removal that couldn't be stored is marked not saved (the banner's Try again removes it); resolves to whether it was stored
+async function dequeue(id){
+  S.queue = S.queue.filter(q => q.id !== id); qGone.add(id); qHere.delete(id); unsaved.q.delete(id);
+  try { await wrote(idbDel('queue', id)); } catch (e){ if (qGone.has(id)){ unsaved.qDel.add(id); failSave(); } return false; }
+  unsaved.qDel.delete(id); post('queue', id); savedNow(); return true;
+}
 // the queue as stored now: items another copy added join, items another copy finished or removed leave
 function takeQueue(list){
   const items = list.filter(q => isObj(q) && q.id != null && !qGone.has(q.id)), ids = new Set(items.map(q => q.id)), was = J(S.queue.map(q => q.id));
@@ -2040,6 +2082,7 @@ async function readQueue(){
       qWait.delete(q.id); await dequeue(q.id); continue;
     }
     qWait.delete(q.id);
+    if (found.e.status !== 'pending' && found.e.status !== 'failed'){ await dequeue(q.id); continue; } // already read: its removal didn't stick
     let result, err = null;
     try {
       result = q.mode === 'label' ? await readLabel({ blob: q.blob, caption: q.caption }) : await readMeal({
@@ -2278,10 +2321,11 @@ function render(){
   rollDay();
   document.querySelectorAll('[data-tab]').forEach(b => { if (b.dataset.tab === S.tab) b.setAttribute('aria-current', 'page'); else b.removeAttribute('aria-current'); });
   $('#netpill').hidden = navigator.onLine !== false;
+  showUnsaved();
   const v = $('#view'), a = document.activeElement;
   if (a && v.contains(a) && a.matches('input:not([type=checkbox]):not([type=radio]), textarea, select')){ S.viewStale = true; return; }
   // a view that throws (bad data, a bug) shows a plain screen that can still save a backup, instead of leaving the page stuck
-  try { v.innerHTML = S.readOnly ? readOnlyView() : unsavedView() + (S.tab === 'stats' ? statsView() : S.tab === 'history' ? historyView() : S.tab === 'settings' ? settingsView() : todayView()); }
+  try { v.innerHTML = S.readOnly ? readOnlyView() : (S.tab === 'stats' ? statsView() : S.tab === 'history' ? historyView() : S.tab === 'settings' ? settingsView() : todayView()); }
   catch (e){ console.error('Fuel Log: this screen failed to show', e); v.innerHTML = fallbackView(e); }
   S.viewStale = false;
   scrollHints();
@@ -3361,9 +3405,11 @@ function failedSheet(R){
     <p>${pending ? (!S.apiKey ? 'Add your Claude API key in Settings, and it gets read right away.' : navigator.onLine === false ||
       (q && q.error && q.error.kind === 'offline') ? "It'll be read as soon as you're back online." : q && q.error ? esc(errText(q.error, errCtx(q))) :
       'Claude is reading it now.') : esc(e.error || "Claude couldn't read it.")}</p>
+    ${q && q.kind === 'text' && q.text ? `<p class="note" id="failedText">You wrote: “${esc(cutText(String(q.text), 300))}”</p>` : ''}
     ${e.caption ? `<p class="note">Caption: “${esc(e.caption)}”</p>` : ''}
     ${q ? `<button type="button" class="primary" data-act="retryEntry" id="retryEntry"${!S.apiKey ? ' disabled' : ''}>Try again now</button>` : ''}
-    <button type="button" class="btn" data-act="describeInstead" id="describeInstead">Describe it instead</button>
+    <button type="button" class="btn" data-act="failedNumbers" id="failedNumbers">Enter the numbers myself</button>
+    ${S.apiKey && !(q && q.kind === 'text') ? '<button type="button" class="btn" data-act="describeInstead" id="describeInstead">Describe it instead</button>' : ''}
     <button type="button" class="btn danger" data-act="removeFailed" id="removeFailed">${R.confirmDel ? 'Tap again to remove' : 'Remove it'}</button>
     <p class="note">${q && q.kind === 'photo' ? 'The photo stays on this phone only until it is read or removed.' : ''}</p>`;
 }
@@ -3392,8 +3438,11 @@ function labelSheet(R){
     ${errP(R.error, R.errorFor)}
     <button type="button" class="primary" data-act="saveLabel" id="saveLabel">Add to ${esc(dayWord(R.date))}</button>`;
 }
-const swapNote = R => R.replaces && findEntry(R.replaces) ? '<p class="note" id="ds-swap">This takes the place of the photo, at its day, time and meal. ' +
-  'The photo stays in your log until this is added.</p>' : '';
+const swapNote = R => {
+  const f = R.replaces && findEntry(R.replaces); if (!f) return '';
+  const what = f.e.src === 'text' ? 'description' : f.e.src === 'label' ? 'label photo' : 'photo';
+  return `<p class="note" id="ds-swap">This takes the place of the ${what}, at its day, time and meal. The ${what} stays in your log until this is added.</p>`;
+};
 function describeSheet(R){
   if (R.mode === 'manual' || !S.apiKey){
     const m = R.manual, ex = S.settings.extras;
@@ -3756,6 +3805,7 @@ async function onPhoto(file, mode){
   const R = lateStart({}), at = R.late ? { date: R.date, meal: R.meal, t: entryTime(R.date, R.meal) } : {};
   if (!S.apiKey || navigator.onLine === false || (S.settings.quick && mode !== 'label')){
     const id = await queueRead({ kind: 'photo', mode, blob, caption, ...at });
+    if (!id) return; // not stored: the warning about it stays up
     toast((!S.apiKey ? 'Saved. Add your API key in Settings to read it.' : navigator.onLine === false ? "Saved. It'll be read when you're back online." :
       'Added. Reading it now…') + (R.late ? ` Put on yesterday as a snack at ${timeLabel(at.t)}.` : ''), ...(R.late && id ? [() => removeEntry(id),
       ['Today', () => moveToToday(id)]] : []));
@@ -4849,10 +4899,12 @@ document.addEventListener('click', ev => {
     case 'tryQueue': S.queue.forEach(q => { if (q.error && retryable(q.error)) q.error = null; }); processQueue(); render(); break;
     case 'open': openExistingEdit(b.dataset.id); break;
     case 'retryEntry': { const id = R.id; closeSheet(); retryQueued(id); break; }
-    case 'describeInstead': {
-      // the photo's entry stays (and its photo stays queued) until the description is in the log; it keeps the photo's day, time and meal
+    case 'describeInstead': case 'failedNumbers': {
+      // the photo's entry stays (and its photo or words stay queued) until what replaces it is in the log; it keeps the day, time and meal
       const f = findEntry(R.id); if (!f){ closeSheet(); break; }
-      openSheet({ kind: 'describe', mode: S.apiKey ? 'ai' : 'manual', text: f.e.caption || '', error: '', manual: {},
+      const q = S.queue.find(x => x.entryId === f.e.id), words = q && q.kind === 'text' ? String(q.text || '') : f.e.caption || '';
+      const manual = act === 'failedNumbers' || !S.apiKey;
+      openSheet({ kind: 'describe', mode: manual ? 'manual' : 'ai', text: words, error: '', manual: manual ? { name: cutText(words, 80) } : {},
         meal: f.e.meal || mealFor(new Date(f.e.t)), date: f.date, t: f.e.t, replaces: f.e.id });
       break;
     }
@@ -5011,16 +5063,17 @@ document.addEventListener('click', ev => {
       const inp = $('#apikey'), c = cleanKey(inp ? inp.value : '');
       if (inp) inp.blur();
       if (!c.key){ S.keyStatus = 'Paste your key first.'; render(); break; }
-      S.apiKey = c.key; saveKV('secret', c.key);
-      testKey(c.changed ? 'Saved, leaving out the spaces or extra characters around it. ' : 'Saved. ');
+      S.apiKey = c.key;
+      saveKV('secret', c.key).then(ok => testKey(!ok ? 'Not saved on this phone yet: tap Try again at the top. ' :
+        c.changed ? 'Saved, leaving out the spaces or extra characters around it. ' : 'Saved. '));
       break;
     }
     case 'testKey': testKey(''); break;
     case 'dropKey':
       if (S.confirmDrop !== 'key'){ S.confirmDrop = 'key'; render(); break; } S.confirmDrop = null;
       S.apiKey = '';
-      delKV('secret');
-      S.keyStatus = 'Key removed from this phone.';
+      S.keyStatus = '';
+      delKV('secret').then(ok => { S.keyStatus = ok ? 'Key removed from this phone.' : "Not removed from this phone's storage yet: tap Try again at the top."; render(); });
       render();
       break;
     case 'saveTargets': {
