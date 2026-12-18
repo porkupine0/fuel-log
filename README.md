@@ -84,8 +84,8 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
     - That includes the size: the item editor's chips and Other box refuse a size that logs over a limit ("1,000 × Cottage cheese logs 220,000 cal…"),
       100 label servings of a 2,000 cal bar are refused, and One tap, Recent, Repeat and Copy don't add a copy over a limit.
     - Claude's reads are held to the same caps.
-    - Entries already saved over a limit (from an older version or a backup) are kept as they were; they open and save, and only a change to
-      their numbers or size is checked.
+    - Entries already saved over a limit (from an older version or a backup) are lowered to log the limit when restored or when the app opens;
+      they open and save, and only a change to their numbers or size is checked.
   - One drink or water typed in Add food or Water stops at 5 L, label servings at 100, Supper Board servings at 20.
   - Settings targets:
     - Calories 800 to 8,000, protein up to 500 g, carbs up to 1,000 g, fat up to 400 g, fiber up to 1,000 g, sugar 2,000 g, sodium 50,000 mg.
@@ -200,7 +200,7 @@ Snap a meal and get its calories, protein, carbs and fat. Log drinks and water, 
     - The app does the same when it opens for any such entry already on the phone (two copies get two different ids, so either can be deleted).
     - An entry whose id was written as a number is given a text id when it is restored (or when the app opens, if one is already on the phone), so it can be opened, edited and deleted.
     - An entry you moved to another day since the backup isn't added again either.
-    - Numbers in a restored entry, one-tap meal or remembered food that are below zero are set to 0, and absurd ones are capped just above anything the app itself can log (150,000 cal; 50,000 g of protein, carbs, fat or sugar; 5,000 g fiber; 200,000 mg sodium; 20,000 mg caffeine; 50 L of drink; an amount multiplier of 1,000), so a corrupt file can't fill a day with billions while a real entry, even a 20-serving meal, comes back exactly as it was.
+    - Numbers in a restored entry, one-tap meal or remembered food that are below zero are set to 0, and absurd ones are capped just above anything the app itself can log (150,000 cal; 50,000 g of protein, carbs, fat or sugar; 5,000 g fiber; 200,000 mg sodium; 20,000 mg caffeine; 50 L of drink; an amount multiplier of 1,000), and what an item logs (its number × its multiplier) is held to the same caps on restore and whenever the app opens, so a corrupt item can't log billions while a real entry, even a 20-serving meal, comes back exactly as it was.
     - A text field holding something else (a caption or note that is a number becomes its text; one that is an object or true/false is left out, and such a title becomes the first item's name) and a yes/no field holding something other than true or false (exact, reviewed, alcohol) are tidied the same way; values the app saves are never changed.
     - A one-tap meal or remembered food that a backup got wrong is repaired (or, if it's unusable, left out) instead of breaking Today or Settings, and the app repairs one already on the phone when it opens.
     - If some entries, one-tap meals or remembered foods can't be read at all, the message after a restore says how many.

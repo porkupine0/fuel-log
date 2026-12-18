@@ -101,7 +101,9 @@ const dbEntries = pg => pg.evaluate(() => new Promise(res => {
       });
       ok(r.n.kcal === 150000, 'kcal 1e9 is capped at 150,000 (got ' + r.n.kcal + ')');
       ok(r.n.protein === 5000 && r.n.carbs === 50000 && r.n.fat === 999 && r.n.sugar === 3000 && r.n.fiber === 400, 'grams are capped at 50,000, real values kept: ' + JSON.stringify([r.n.protein, r.n.carbs, r.n.fat, r.n.sugar]));
-      ok(r.n.sodium === 200000 && r.n.caffeine === 20000 && r.n.ml === 50000 && r.n.std === 500 && r.n.mult === 100, 'sodium, caffeine, ml, standard drinks and the multiplier are capped to sane values: ' + JSON.stringify([r.n.sodium, r.n.caffeine, r.n.ml, r.n.std, r.n.mult]));
+      ok(r.n.sodium === 200000 && r.n.caffeine === 20000 && r.n.ml === 50000 && r.n.std === 500 && r.n.mult === 1,
+        'sodium, caffeine, ml and standard drinks are capped to sane values, and the multiplier so the item logs no more: ' +
+        JSON.stringify([r.n.sodium, r.n.caffeine, r.n.ml, r.n.std, r.n.mult]));
       ok(r.f.kcal === 9999 && r.f.protein === 120 && r.f.sodium === 2300 && r.f.caffeine === 400 && r.f.ml === 1000 && r.f.std === 4 && r.f.mult === 2, 'ordinary numbers pass through untouched');
       await pg.evaluate(t => restoreText(t), backup([ent({ id: 'big', items: [{ name: 'Oops', kind: 'food', kcal: '1e9', protein: 1, carbs: 1, fat: 1 }] })]));
       await pg.waitForTimeout(300);

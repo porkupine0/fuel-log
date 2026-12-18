@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-Cb99uTq9zvuTZL1GhageZJmYPiQfAv+q/HiJdGVYK68=' https://www.gstatic.com https://apis.google.com;
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-QLuP/L4y9I03vQZK5RiJcq4evmi27fBH8ZI74koEetA=' https://www.gstatic.com https://apis.google.com;
   connect-src 'self' https://api.anthropic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;
   img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src https://meal-planning-a2cb7.firebaseapp.com;
   worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
@@ -681,8 +681,9 @@ const NUTR_KIND = { kcal: 'kcal', protein: 'g', carbs: 'g', fat: 'g', fiber: 'g'
 // ===== number limits: the one table every screen and restore use.
 // warn: plausible but unusual, so the screen asks for a second tap. max: impossible, so the screen refuses it.
 // Restore and load keep everything up to max, and each max is at least the most any screen can save:
-// item: what one item logs, its numbers × its size (eff); every screen checks it with overLogged. Restore caps each 1× number at max and
-// the size at mult.max, so it keeps anything a screen saves. The biggest a screen saves is a 20-serving Supper Board meal with its add-on:
+// item: what one item logs, its numbers × its size (eff); every screen checks it with overLogged. Restore and load cap each 1× number at
+// max, the size at mult.max and then what the item logs at max (capLogged), so they keep anything a screen saves. The biggest a screen
+// saves is a 20-serving Supper Board meal with its add-on:
 // (5,000 + 500 × 4) × 20 = 140,000 cal, (1,000 + 500) × 20 = 30,000 g protein. Typed boxes and Claude's reads stop at max.
 // servings: a label's typed servings (it becomes the item's size). mult: any item's size. The editor's Other box takes min..max;
 // over warn (a 15 typed for 1.5) asks once.
@@ -1217,7 +1218,8 @@ async function loadAll(){
   S.queue = (await idbAll('queue')).map(([, v]) => v).filter(Boolean).sort((a, b) => a.t - b.t);
 }
 // entries stored under a day that isn't a real date move to the day of their time (else today); entries with no usable time get noon
-// of their day. Nothing is dropped: a bad day is deleted only after its entries are saved under the real one.
+// of their day, and fillEntry fills in a missing type, kind or meal and caps what an item logs. Nothing is dropped: a bad day is deleted
+// only after its entries are saved under the real one.
 async function repairDays(bad){
   const touched = new Set(), num = t => typeof t === 'string' && t.trim() ? Number(t) : t, isEnt = e => isObj(e);
   // an id that isn't usable gets the one a restore gives it (from day, time and title), with -2, -3… if the log already has that one
@@ -1240,6 +1242,7 @@ async function repairDays(bad){
     const t0 = num(e.t);
     if (!goodT(e.t)){ e.t = t0; if (!goodT(e.t)) e.t = noonOf(date); touched.add(date); }
     if (fixId(e, date, t0)) touched.add(date);
+    const was = J(e); fillEntry(e); if (J(e) !== was) touched.add(date);
   }
   if (!touched.size && !bad.length) return;
   const saved = await Promise.all([...touched].map(date => { S.days.get(date).entries.sort((a, b) => ((a && a.t) || 0) - ((b && b.t) || 0)); return saveDay(date); }));
@@ -1386,9 +1389,39 @@ const fixNum = (k, v) => okNum(k, v) ? v : Math.min(NUM_MAX[k], Math.max(0, toNu
 // text fields: a number becomes its text, any other value that isn't text is dropped (missing or null stays as it was)
 const fixText = (o, keys) => { for (const k of keys) if (o[k] != null && typeof o[k] !== 'string'){ if (typeof o[k] === 'number') o[k] = String(o[k]); else delete o[k]; } };
 const fixFlags = (o, keys) => { for (const k of keys) if (o[k] != null && typeof o[k] !== 'boolean') delete o[k]; }; // true/false only
-// an item kind that isn't one of the three follows its entry's type, so editing the entry doesn't turn a meal into a drink
+// an item's kind: food, drink or water. Read through kindOf, where a missing or unknown kind is food; restore and load fill in a missing
+// or unknown kind from its entry's type (fixKinds), so editing the entry doesn't turn a meal into a drink or water into a meal
 const KINDS = ['food', 'drink', 'water'];
-const fixKinds = (items, type) => { for (const it of items) if ('kind' in it && !KINDS.includes(it.kind)) it.kind = type === 'meal' ? 'food' : type; };
+const kindOf = it => KINDS.includes(it.kind) ? it.kind : 'food';
+const fixKinds = (items, type) => { for (const it of items) if (!KINDS.includes(it.kind)) it.kind = type === 'meal' ? 'food' : type; };
+// what an item logs (eff) held to the caps: a size that logs over a cap is lowered until it doesn't, else the number is. Anything a
+// screen can save is within the caps already, so it is left exactly as it was. True when something changed.
+function capLogged(it){
+  let changed = false;
+  const v = k => Math.max(0, +it[k] || 0), MM = LIMITS.mult.max;
+  for (const k of ITEM_NUM) if (v(k) > NUM_MAX[k]){ it[k] = NUM_MAX[k]; changed = true; }
+  if (+it.mult > MM){ it.mult = MM; changed = true; }
+  const m = +it.mult > 0 ? +it.mult : 1;
+  if (m <= 1) return changed;
+  let fit = Math.min(m, ...ITEM_NUM.filter(k => v(k) > 0).map(k => NUM_MAX[k] / v(k)));
+  if (fit >= m) return changed;
+  for (let n = 0; n < 8 && ITEM_NUM.some(k => v(k) * fit > NUM_MAX[k]); n++) fit *= 1 - 1e-12;
+  it.mult = fit;
+  for (const k of ITEM_NUM) if (v(k) * fit > NUM_MAX[k]) it[k] = NUM_MAX[k] / fit;
+  return true;
+}
+// the fields screens read with no default of their own, filled in once when an entry is restored or loaded: its type (from its items),
+// each item's kind (from the type), a meal's slot (Snacks) and what each item logs held to the caps. Good values are left as they were.
+function fillEntry(o){
+  if (!Array.isArray(o.items)) o.items = [];
+  const items = o.items.filter(isObj);
+  if (!['meal', 'drink', 'water'].includes(o.type)) o.type = items.length && items.every(it => KINDS.includes(it.kind)) ? typeOf(items) : 'meal';
+  fixKinds(items, o.type);
+  if (o.type === 'meal' && !MEALS.some(([k]) => k === o.meal)) o.meal = 'snack';
+  else if (o.type !== 'meal' && 'meal' in o && !MEALS.some(([k]) => k === o.meal)) delete o.meal;
+  items.forEach(capLogged);
+  return o;
+}
 // an id the app can find again: text that isn't empty, or a number (stored as text). Any other id gets one from day, time and title.
 const goodId = v => (typeof v === 'string' && v !== '') || (typeof v === 'number' && Number.isFinite(v));
 const stableId = (date, t, title) => 'r' + hash32(date + '|' + t + '|' + (typeof title === 'string' ? title : ''));
@@ -1404,6 +1437,7 @@ function normItem(it){
     const est = Array.isArray(c.est) ? c.est.filter(x => typeof x === 'string') : [];
     if (est.length) c.est = est; else delete c.est;
   }
+  capLogged(c);
   return c;
 }
 const normItems = items => Array.isArray(items) ? items.filter(isObj).map(normItem) : [];
@@ -1451,8 +1485,8 @@ function eff(it){
   o.ml = v(it.ml) * m; o.std = v(it.std) * m; return o;
 }
 function hydration(it){
-  if (it.kind === 'water') return eff(it).ml;
-  if (it.kind !== 'drink' || !S.settings.countDrinks || it.alcohol) return 0;
+  if (kindOf(it) === 'water') return eff(it).ml;
+  if (kindOf(it) !== 'drink' || !S.settings.countDrinks || it.alcohol) return 0;
   return eff(it).ml * (hydOf(it.dtype) == null ? .9 : hydOf(it.dtype));
 }
 function sumItems(items){
@@ -1463,9 +1497,9 @@ function sumItems(items){
     for (const k of NUTR) t[k] += x[k];
     const h = hydration(it);
     t.water += h;
-    if (it.kind === 'water') t.plain += h; else t.fromDrinks += h;
+    if (kindOf(it) === 'water') t.plain += h; else t.fromDrinks += h;
     const m = +it.mult > 0 ? +it.mult : 1;
-    if (it.kind === 'drink'){ t.drinks += m; if (it.alcohol){ t.alc += m; t.std += x.std; } }
+    if (kindOf(it) === 'drink'){ t.drinks += m; if (it.alcohol){ t.alc += m; t.std += x.std; } }
   }
   return t;
 }
@@ -1698,7 +1732,7 @@ function clip(v, n){
 }
 function cleanItem(raw, exact){
   const it = raw && typeof raw === 'object' ? raw : {};
-  const kind = ['food', 'drink', 'water'].includes(it.kind) ? it.kind : 'food';
+  const kind = kindOf(it);
   const nm = (v, n) => clip(v, n);
   const dt = kind === 'drink' ? (hydOf(it.drink_type) != null ? it.drink_type : 'other') : kind === 'water' ? (it.drink_type === 'sparkling' ? 'sparkling' : 'water') : undefined;
   const alcohol = kind === 'drink' && (it.alcohol === true || hydOf(dt) === 0);
@@ -1732,7 +1766,7 @@ function cleanMeal(r, noMine){
     confidence: ['high', 'medium', 'low'].includes(r.confidence) ? r.confidence : 'medium', note: noteText(r.note) };
 }
 // an item with no kind (older or hand-made backups) counts as food
-const typeOf = items => items.length && items.every(it => it.kind === 'water') ? 'water' : items.length && items.every(it => (it.kind || 'food') !== 'food') ? 'drink' : 'meal';
+const typeOf = items => items.length && items.every(it => kindOf(it) === 'water') ? 'water' : items.length && items.every(it => kindOf(it) !== 'food') ? 'drink' : 'meal';
 
 // the reads
 async function readMeal({ blob, text, caption, signal }){
@@ -1766,8 +1800,8 @@ async function readLabel({ blob, caption, signal }){
   item.exact = true;
   const src = ['printed', 'known'].includes(r.caffeine_source) ? r.caffeine_source : 'none';
   if (src === 'none') item.caffeine = 0;
-  const est = EST_FIELDS.filter(k => k !== 'caffeine' && Array.isArray(r.estimated) && r.estimated.includes(k) && (k !== 'ml' || item.kind !== 'food'));
-  if (item.kind === 'drink') for (const k of ['fiber', 'fat', 'protein']) if (!item[k]) { const i = est.indexOf(k); if (i >= 0) est.splice(i, 1); }
+  const est = EST_FIELDS.filter(k => k !== 'caffeine' && Array.isArray(r.estimated) && r.estimated.includes(k) && (k !== 'ml' || kindOf(item) !== 'food'));
+  if (kindOf(item) === 'drink') for (const k of ['fiber', 'fat', 'protein']) if (!item[k]) { const i = est.indexOf(k); if (i >= 0) est.splice(i, 1); }
   if (src === 'known' && item.caffeine > 0) est.push('caffeine');
   if (est.length) item.est = est;
   return { name: item.name, serving: item.portion, perContainer: num(r.servings_per_container), item, note: noteText(r.note) };
@@ -1778,7 +1812,7 @@ const estText = it => Array.isArray(it.est) && it.est.length ? `${it.exact ? 'No
 // object (exact flags and unrounded numbers included); only new or changed items are cleaned and rounded.
 const FIX_KEYS = ['name', 'portion', 'kind', 'drink_type', 'ml', 'alcohol', 'std_drinks', 'caffeine_mg', 'kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium_mg'];
 function fixView(it, i){
-  const x = eff(it), o = { id: i, name: it.name, portion: it.portion || '', amount: +it.mult > 0 ? +it.mult : 1, kind: it.kind || 'food',
+  const x = eff(it), o = { id: i, name: it.name, portion: it.portion || '', amount: +it.mult > 0 ? +it.mult : 1, kind: kindOf(it),
     drink_type: it.dtype || 'none', ml: x.ml, alcohol: !!it.alcohol, std_drinks: x.std, caffeine_mg: x.caffeine, kcal: x.kcal, protein: x.protein,
     carbs: x.carbs, fat: x.fat, fiber: x.fiber, sugar: x.sugar, sodium_mg: x.sodium };
   if (it.exact) o.exact = true;
@@ -3080,7 +3114,7 @@ function multOther(it, i){
 function logsText(it, f){ const v = eff(it)[f]; return `Logs ${fmt1(v)} (at ${multLabel(it.mult)})`; }
 function itemRow(it, i, R){
   const x = eff(it), ex = S.settings.extras;
-  const kindTag = it.kind === 'water' ? 'water' : it.kind === 'drink' ? (it.alcohol ? 'drink · alcohol' : 'drink') : '';
+  const kind = kindOf(it), kindTag = kind === 'water' ? 'water' : kind === 'drink' ? (it.alcohol ? 'drink · alcohol' : 'drink') : '';
   const sub = esc(itemSub(it, x));
   return `<div class="item">
     <div class="ihead"><span class="iname">${kindTag ? `<span class="kind">${kindTag}</span>` : ''}${esc(it.name)}${it.mine ?
@@ -3103,7 +3137,7 @@ function itemRow(it, i, R){
       <label class="fld wide" for="f-${i}-portion"><span>Portion</span><input id="f-${i}-portion" data-i="${i}" data-f="portion" value="${esc(it.portion)}" maxlength="60"></label>
       ${[['kcal', 'Calories'], ['protein', 'Protein (g)'], ['carbs', 'Carbs (g)'], ['fat', 'Fat (g)'], ...(ex ? [['fiber', 'Fiber (g)'],
         ['sugar', 'Sugar (g)'], ['sodium', 'Sodium (mg)']] : []), ...(S.settings.caffeine ? [['caffeine', 'Caffeine (mg)']] : []),
-        ...(it.kind !== 'food' ? [['ml', 'Volume (ml)']] : [])]
+        ...(kindOf(it) !== 'food' ? [['ml', 'Volume (ml)']] : [])]
         .map(([f, l]) => `<label class="fld" for="f-${i}-${f}"><span>${l} per 1× (whole item)</span><input id="f-${i}-${f}" data-i="${i}" data-f="${f}" ` +
           `inputmode="decimal" autocomplete="off" value="${esc(it[f] || 0)}"><span class="logs num" id="lg-${i}-${f}"${same(it.mult, 1) ? ' hidden' : ''}>` +
           `${esc(logsText(it, f))}</span></label>`).join('')}
@@ -3298,7 +3332,7 @@ function labelSheet(R){
       `<button type="button" class="chip" data-act="servings" data-v="${R.perContainer}" aria-pressed="${same(R.servings,
       R.perContainer)}" id="sv-n-all">Whole package</button>` : ''}</div></div>
     <label class="fld" for="lb-custom"><span>Or type servings</span><input id="lb-custom" data-bind="custom" inputmode="decimal" value="${esc(R.custom || '')}" placeholder="e.g. 1.25"></label>
-    ${dayChips(R)}${R.item.kind === 'food' ? `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
+    ${dayChips(R)}${kindOf(R.item) === 'food' ? `<div class="chips" role="group" aria-label="Which meal">${MEALS.map(([k, l]) =>
       `<button type="button" class="chip" data-act="labelMeal" data-v="${k}" aria-pressed="${R.meal === k}" ` +
       `id="lm-${k}">${l}</button>`).join('')}</div>` : ''}
     <div class="tot" id="lb-tot"><b class="num">${fmt(x.kcal)} cal</b><span class="num">Protein ${fmt1(x.protein)} g · Carbs ${fmt1(x.carbs)} g · Fat ${fmt1(x.fat)} g</span></div>
@@ -3759,10 +3793,7 @@ async function saveBackupFile(){
 function normEntry(e, date){
   const o = { ...e };
   o.items = normItems(e.items);
-  if (!['meal', 'drink', 'water'].includes(o.type)) o.type = o.items.length && o.items.every(it => KINDS.includes(it.kind)) ? typeOf(o.items) : 'meal';
-  fixKinds(o.items, o.type);
-  if (o.type === 'meal' && !MEALS.some(([k]) => k === o.meal)) o.meal = 'snack';
-  else if (o.type !== 'meal' && 'meal' in o && !MEALS.some(([k]) => k === o.meal)) delete o.meal;
+  fillEntry(o);
   const t = typeof o.t === 'string' && o.t.trim() ? Number(o.t) : o.t;
   o.t = goodT(t) ? t : noonOf(date);
   if (typeof o.title !== 'string') o.title = typeof o.title === 'number' ? String(o.title) : o.items[0] ? o.items[0].name : 'Entry';

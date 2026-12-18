@@ -26,10 +26,15 @@ Tests that need the app's own functions use `tests/_hook.js`: `hook('Object.assi
 - `tests/targets.js`: the target helper counts workouts once, saved targets change only on "Use these targets", the Supper Board banner's "Not now", "2% milk" vs "50% of the pizza", "1 / 2" amounts, one first-run card and one cost line.
 - `tests/limits.js`: the limits table (restore caps and settings ranges come from it, the Supper Board maximum fits), 10,000,000 cal refused and 6,000 cal asked twice in Add food and the editor, label servings over 100 refused, the largest thing each screen logs surviving backup → restore and a reload deep-equal, no future time on Today from the editor, and no helper suggestion under 800 cal.
 - `tests/logged-limits.js`: the limits on what an item logs (numbers × size): the editor's chips, Other box (⅛ to 1,000×) and Save, label servings,
-  One tap, Recent, Repeat and Copy refuse over a max and ask once over a warn level (a "15" for "1.5" asks); entries already over a limit restore,
-  reload and save unchanged; a seeded property run that everything the screens save stays under every max and round-trips through backup → restore
+  One tap, Recent, Repeat and Copy refuse over a max and ask once over a warn level (a "15" for "1.5" asks); entries over a limit restore and reload
+  lowered to log the limit, then save unchanged; a seeded property run that everything the screens save stays under every max and round-trips through backup → restore
   deep-equal; and "Use N cal" for a typed drink marked estimated, not exact.
 - `tests/restore-props.js`: seeded junk of every type in every field of a backup, mixed with entries made the way the app makes them: every restored entry opens, edits and deletes in the app, restoring twice adds nothing, valid entries come back exactly; odd ids already on the phone are repaired on open; the one-tap meal limit is reported.
+- `tests/data-shapes.js`: every entry shape (meal, photo meal, drink, water, label, Supper Board, an unread quick snap) and one-tap meal with
+  each optional field in its `FIELDS` list left out, singly and in pairs, restored and stored: it loads with only missing fields filled in, and
+  Save with no change, Copy to today, Add it again, Save as a one-tap meal and its tap, move to yesterday and Delete + Undo keep its fields and
+  totals; restored and stored items log at most the caps (number × multiplier) while the most the screens can log is unchanged. A new optional
+  field goes in `FIELDS`, with its default.
 - `tests/hardening.js`: a malformed one-tap meal or remembered food (restored or already on the phone), re-restoring an entry that was moved to another day, and negative or huge restored numbers.
 - `tests/xss.js`: a script payload in every text field of a restored entry, item, one-tap meal and remembered food (and in Claude's replies) never runs, in any view or sheet.
 - `tests/night7.js`: the editor sub-line wording at every size ("½ of the item", "2 × the item", "1 cup × 2"), and with two copies open a read waiting in one copy's queue is never dropped by the other copy before that one has re-read the log.

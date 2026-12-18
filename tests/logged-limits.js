@@ -1,6 +1,6 @@
 // Limits on what an item logs (its numbers × its size): the editor's size chips and Other box, Save, typed numbers, label servings,
 // One tap, Recent, Repeat and copies all refuse over a max and ask once over a warn level; the Other box takes ⅛ to 1,000; entries
-// already saved over a limit load, restore and save unchanged. Property: everything the screens can save stays under every max and
+// saved over a limit restore and load lowered to log the limit, then save unchanged. Property: everything the screens can save stays under every max and
 // round-trips through backup → restore and reload deep-equal. A "Use N cal" estimate for a typed drink is marked estimated, not exact.
 // Run from the repo root:  NODE_PATH=$(npm root -g) node tests/logged-limits.js     (Claude is mocked; nothing leaves the machine)
 const { chromium } = require('playwright');
@@ -159,25 +159,28 @@ const entry = (id, title, items, extra) => ({ id, t: Date.now() - 3600000, type:
       await ctx.close();
     });
 
-    await section('entries already over a limit load, restore and save unchanged, and are never copied over a max', async () => {
+    await section('entries over a max restore and load capped at it and then save unchanged, and are never copied over a max', async () => {
       const { ctx, pg } = await open();
       const over = [entry('o1', 'Old cottage', [food('Cottage cheese', 220, { mult: 1000 })]),
         entry('o2', 'Old feast', [food('Feast', 150000, { mult: 3 }), food('Salad', 50)], { exact: false, src: 'photo' })];
       const saved = [{ id: 'svbig', title: 'Big pot', type: 'meal', desc: '', exact: false, items: [food('Pot', 150000, { mult: 2 })] },
         { id: 'svwarn', title: 'Party tray', type: 'meal', desc: '', exact: false, items: [food('Tray', 6000)] }];
       await restore(pg, backup(over, { saved }));
-      const a = await entries(pg);
-      ok(over.every(o => { const e = a.find(x => x.id === o.id); return e && same(e.items, o.items); }), 'restore keeps both entries exactly as they were');
+      const a = await entries(pg), o1 = a.find(x => x.id === 'o1'), o2 = a.find(x => x.id === 'o2'), logs = it => it.kcal * it.mult;
+      ok(o1 && o1.items[0].kcal === 220 && logs(o1.items[0]) <= 150000 && logs(o1.items[0]) > 149999.99 && same({ ...o1.items[0], mult: 1000 }, over[0].items[0]),
+        `restore lowers 1,000 × 220 cal to the size that logs 150,000 cal (${o1 && o1.items[0].mult} ×), nothing else changed`);
+      ok(o2 && same(o2.items[0], { ...over[1].items[0], mult: 1 }) && same(o2.items[1], over[1].items[1]), 'restore lowers 3 × 150,000 cal to 1×; the salad is untouched');
       const sv = await pg.evaluate(() => S.saved.map(m => ({ id: m.id, items: m.items })));
-      ok(saved.every(m => { const x = sv.find(y => y.id === m.id); return x && same(x.items, m.items); }), 'restore keeps the one-tap meals exactly');
+      ok(same(sv.find(m => m.id === 'svbig').items, [{ ...saved[0].items[0], mult: 1 }]) && same(sv.find(m => m.id === 'svwarn').items, saved[1].items),
+        'restore lowers a one-tap meal over the max to 1×, and keeps one at the warn level exactly');
       await pg.reload(); await pg.waitForSelector('#describe'); await pg.waitForTimeout(300);
       const b = await entries(pg);
-      ok(over.every(o => same(b.find(x => x.id === o.id).items, o.items)), 'a reload changes nothing');
-      // a title-only edit of an entry already over the max saves, items untouched
+      ok(['o1', 'o2'].every(id => same(b.find(x => x.id === id), a.find(x => x.id === id))), 'a reload changes nothing more');
+      // a title-only edit saves, items untouched
       await pg.click('#e-o2'); await pg.waitForSelector('#saveEdit'); await pg.fill('#ed-title', 'Old feast, renamed');
       await pg.click('#saveEdit'); await pg.waitForTimeout(300);
       const c = (await entries(pg)).find(e => e.id === 'o2');
-      ok(!(await sheetOpen(pg)) && c.title === 'Old feast, renamed' && same(c.items, over[1].items), 'a title-only edit saves and leaves the items as they were');
+      ok(!(await sheetOpen(pg)) && c.title === 'Old feast, renamed' && same(c.items, o2.items), 'a title-only edit saves and leaves the items as they were');
       // changing the other item still saves; changing the over-max one is refused
       await pg.click('#e-o2'); await pg.waitForSelector('#saveEdit'); await pg.click('#m-1-5'); await pg.click('#saveEdit'); await pg.waitForTimeout(300);
       ok(!(await sheetOpen(pg)) && (await entries(pg)).find(e => e.id === 'o2').items[1].mult === 2, "resizing the other item saves");
@@ -186,7 +189,12 @@ const entry = (id, title, items, extra) => ({ id, t: Date.now() - 3600000, type:
       ok(/That's a lot — 75,000 cal\?/.test(await txt(pg, '#ed-big')), '½ of the over-max item (75,000 cal) asks once: ' + await txt(pg, '#ed-big'));
       await pg.click('#saveEdit'); await pg.waitForTimeout(300);
       ok(!(await sheetOpen(pg)) && (await entries(pg)).find(e => e.id === 'o2').items[0].mult === 0.5, 'then saves');
-      await pg.evaluate(() => { S.tab = 'today'; render(); });
+      // restore and load cap every item, so items over the max are set in memory to check the guards on copies
+      await pg.evaluate(() => {
+        S.saved.find(m => m.id === 'svbig').items[0].mult = 2;
+        for (const d of S.days.values()) for (const e of d.entries) if (e.id === 'o1') e.items[0].mult = 1000;
+        S.tab = 'today'; render();
+      });
       // One tap and Recent never log a copy over the max
       const n0 = (await entries(pg)).length;
       await pg.click('#sv-svbig'); await pg.waitForTimeout(200);

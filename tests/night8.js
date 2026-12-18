@@ -5,6 +5,7 @@
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const path = require('path');
+const { hook } = require('./_hook');
 
 const ROOT = path.resolve(__dirname, '..');
 const PORT = +process.env.FUELLOG_TEST_PORT || 16100 + Math.floor(Math.random() * 400); // run-all.js gives each file its own
@@ -51,6 +52,7 @@ const hm = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2
     const open = async (time, opts = {}) => {
       const ctx = await browser.newContext({ viewport: { width: 390, height: 844 }, serviceWorkers: 'block', timezoneId: TZ, locale: 'en-US' });
       await ctx.route(/gstatic\.com\/firebasejs\//, r => r.abort());
+      if (opts.hooked) await ctx.route('**/index.html', r => r.fulfill({ status: 200, contentType: 'text/html', body: hook('window.__S = S;\n') }));
       await ctx.route('https://api.anthropic.com/**', r => r.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ id: 'msg_1',
         type: 'message', role: 'assistant', model: 'x', stop_reason: 'end_turn', stop_sequence: null, content: [{ type: 'text', text: JSON.stringify(LABEL) }],
         usage: { input_tokens: 1, output_tokens: 1 } }) }));
@@ -158,7 +160,9 @@ const hm = t => new Date(t).toLocaleTimeString('en-GB', { timeZone: TZ, hour: '2
     });
 
     await section('"Copy to today" over the max is refused in the sheet, not by a toast', async () => {
-      const { ctx, pg } = await open(at('12:00'), { days: { [D14]: [entry('h1', D14, '12:00', { items: [item({ kcal: 300, mult: 600 })] })] } });
+      const { ctx, pg } = await open(at('12:00'), { days: { [D14]: [entry('h1', D14, '12:00', { items: [item({ kcal: 300, mult: 600 })] })] }, hooked: true });
+      // load caps the stored item at 150,000 cal, so it is set over the max in memory to check the guard
+      await pg.evaluate(() => { for (const d of window.__S.days.values()) for (const e of d.entries) if (e.id === 'h1') e.items[0].mult = 600; });
       await pg.click('#prevDay'); await pg.click('#prevDay'); await pg.click('#e-h1'); await pg.waitForSelector('#copyToday');
       await pg.click('#copyToday'); await pg.waitForTimeout(200);
       const live = (await pg.textContent('.err')).trim();
