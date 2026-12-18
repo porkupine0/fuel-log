@@ -197,7 +197,7 @@ function backup(seed){
         `${left ? ` (${left} left over)` : ''}`);
     };
 
-    // ------------------------------------------------------------ the reviewer's repro: ids that are an object or true
+    // ------------------------------------------------------------ ids that are an object or true
     try {
       const { ctx, page, errors } = await newPage();
       const odd = { kind: 'fuel-log-backup', version: 1, days: [{ date: key(9), entries: [

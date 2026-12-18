@@ -27,7 +27,7 @@ const MEAL = { title: 'Test meal', description: 'x', confidence: 'medium', note:
 // Runs in the page: lists visible controls smaller than MIN. A checkbox/radio is measured by its label, hidden helpers are skipped.
 const smallControls = (min) => {
   const out = [], seen = new Set();
-  const sel = 'button, a[href], summary, select, textarea, input, [role=button], [role=switch], [tabindex]:not([tabindex="-1"]), label[data-file]';
+  const sel = 'button, a[href], summary, select, textarea, input, [role=button], [role=switch], [tabindex]:not([tabindex="-1"]), [data-file]';
   for (const el of document.querySelectorAll(sel)){
     if (el.closest('[inert]') || el.disabled) continue;
     let t = el;
@@ -99,6 +99,20 @@ const smallControls = (min) => {
       for (let i = 0; i < 40; i++){ await page.keyboard.press(i % 2 ? 'Tab' : 'Shift+Tab'); if (!(await page.evaluate(() => document.getElementById('sheet').contains(document.activeElement)))) escaped++; }
       for (let i = 0; i < 40; i++){ await page.keyboard.press('Tab'); if (!(await page.evaluate(() => document.getElementById('sheet').contains(document.activeElement)))) escaped++; }
       ok(escaped === 0, 'Tab and Shift+Tab never leave the sheet');
+
+      // the photo and restore pickers are real buttons: tap, Enter and Space each open the file chooser
+      await page.keyboard.press('Escape'); await page.waitForSelector('#sheet', { state: 'hidden' });
+      for (const [sel, how] of [['#snap', 'Enter'], ['#snapLabel', 'Space'], ['#libBtn', 'click']]){
+        ok(await page.evaluate(s => document.querySelector(s).tagName === 'BUTTON' && !document.querySelector(s).hasAttribute('role'), sel), `${sel} is a plain button`);
+        const [fc] = await Promise.all([page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null),
+          how === 'click' ? page.click(sel) : (page.focus(sel).then(() => page.keyboard.press(how === 'Space' ? ' ' : how)))]);
+        ok(!!fc, `${sel}: ${how} opens the file chooser`);
+      }
+      await page.click('[data-tab=settings]'); await page.waitForSelector('#restoreBtn');
+      const [fcr] = await Promise.all([page.waitForEvent('filechooser', { timeout: 3000 }).catch(() => null), page.click('#restoreBtn')]);
+      ok(!!fcr, '#restoreBtn opens the file chooser');
+      await page.click('[data-tab=today]');
+      await page.click('#view [data-act=open]'); await page.waitForSelector('#saveEdit');
 
       // Undo toast must not cover the sheet's buttons
       await page.click('#sh-close'); await page.waitForSelector('#sheet', { state: 'hidden' });

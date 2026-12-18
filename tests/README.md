@@ -15,7 +15,8 @@ Tests that need the app's own functions use `tests/_hook.js`: `hook('Object.assi
 ## What each file checks
 
 - `tests/amounts.js` checks typed amounts (1/2, 1 1/2, ½, 1,5), the units every kind of box takes or refuses (water "Other" in both settings, servings, nutrients, Settings, the item editor) and the Supper Board add-on calories.
-- `tests/a11y.js`: keyboard, focus and screen-reader checks.
+- `tests/a11y.js`: keyboard, focus and screen-reader checks (the photo and restore pickers are plain buttons that open the file chooser on tap, Enter and Space).
+- `tests/axe.js`: axe-core on every tab and sheet at 390 px, light and dark; any violation fails. Uses the npm package axe-core (found next to Playwright, or installed once into the temp folder).
 - `tests/zoom.js`: layout at 200% zoom and iOS Larger Text.
 - `tests/announce.js`: every error in every sheet is in the sheet's live region, tied to its field (aria-describedby, aria-invalid) and focused on a failed action, said once per failure and not on a plain redraw; the add buttons' icons grow at 200% text.
 - `tests/dates.js`: day boundaries, dates and times.

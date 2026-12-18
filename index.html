@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-TvtRcvZ7U2iK5rZKc7bhRRxgtBT3mzqIKB3zydCM1Gc=' https://www.gstatic.com https://apis.google.com;
+<meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self' 'sha256-ki6vg3L0AUMVI+4Sxe9BIxdMbHvcjVav5Pjbxczjadk=' https://www.gstatic.com https://apis.google.com;
   connect-src 'self' https://api.anthropic.com https://firestore.googleapis.com https://identitytoolkit.googleapis.com https://securetoken.googleapis.com;
   img-src 'self' blob: data:; style-src 'self' 'unsafe-inline'; font-src 'self'; frame-src https://meal-planning-a2cb7.firebaseapp.com;
   worker-src 'self'; manifest-src 'self'; form-action 'none'; base-uri 'none'; object-src 'none'">
@@ -243,7 +243,6 @@ svg.i{width:1.1765em;height:1.1765em;flex:none;fill:none;stroke:currentColor;str
   align-items:center;
   justify-content:center
 }
-label.primary,label.btn,label.linkish{cursor:pointer}
 
 /* quick add chips */
 .sect{display:flex;flex-direction:column;gap:8px}
@@ -543,6 +542,25 @@ body.locked .sh-panel{max-height:min(92%,calc(100% - max(5.5rem, var(--toast-h,0
 (() => {
 'use strict';
 
+// Section map, in file order (each starts with a banner comment; the first function or constant is named):
+//   helpers ........................ esc, pad, keyOf (dates, numbers, text); limits table LIMITS
+//   state .......................... DEFAULT_SETTINGS, S (everything on screen comes from S)
+//   storage ........................ OPEN_MS, idb (IndexedDB: days, kv, queue)
+//   units and labels ............... waterText, waterSizes, dateLabel
+//   data checks, totals, targets ... NUM_MAX, ITEM_NUM, toNum; normItem; sumItems, dayTotals, targetsFor
+//   Claude ......................... sdk (loaded on demand), ITEM, MEAL_SCHEMA
+//   photos ......................... toJpeg (shrunk on the phone)
+//   adding entries ................. cafNote, addEntry
+//   rendering ...................... rollDay, render; then Today (todayView), Stats (periodDays), History (historyView), Settings (settingsView)
+//   sheets ......................... sheetEl, errP, setErr; editor, add food, drinks, water; then "should I eat this?" (coachSheet)
+//   reading a photo or description . readNow
+//   backups, spreadsheets, Calendar  BACKUP_VERSION, backupObject
+//   toast .......................... toast
+//   Supper Board ................... SB_MARK, sbFind, sbFrac; then the inbox (FB_CONFIG, FB_SDK)
+//   new version .................... updBar, markNewVersion, applyNewVersion
+//   events ......................... one delegated click handler (data-act), keydown, input, change
+//   start .......................... loadLog, first render
+
 // ===================================================================
 // helpers
 // ===================================================================
@@ -690,7 +708,7 @@ const multLabel = m => { const s = sbFrac(+m > 0 ? +m : 1); return /\d$/.test(s)
 const mealFor = d => { const h = d.getHours(); return h >= 4 && h < 11 ? 'breakfast' : h >= 11 && h < 16 ? 'lunch' : h >= 16 && h < 22 || h < 4 && !lastNight(d.getTime()) ? 'dinner' : 'snack'; };
 const NUTR = ['kcal', 'protein', 'carbs', 'fat', 'fiber', 'sugar', 'sodium', 'caffeine'];
 const NUTR_KIND = { kcal: 'kcal', protein: 'g', carbs: 'g', fat: 'g', fiber: 'g', sugar: 'g', sodium: 'mg', caffeine: 'mg' };
-// ===== number limits: the one table every screen and restore use.
+// ---------- number limits: the one table every screen and restore use ----------
 // warn: plausible but unusual, so the screen asks for a second tap. max: impossible, so the screen refuses it.
 // Restore and load keep everything up to max, and each max is at least the most any screen can save:
 // item: what one item logs, its numbers × its size (eff); every screen checks it with overLogged. Restore and load cap each 1× number at
@@ -1351,7 +1369,7 @@ function mergeSettings(s){
   o.remind.waterFrom = pick(r.waterFrom, isHHMM, rd.waterFrom); o.remind.waterTo = pick(r.waterTo, isHHMM, rd.waterTo);
   const every = typeof r.waterEvery === 'string' && r.waterEvery.trim() ? amountIn(r.waterEvery, 'h').n : r.waterEvery; // the box saves what was typed
   o.remind.waterEvery = num(every, LIMITS.target.waterEvery.keep, rd.waterEvery);
-  // the workout checkbox used to be off unless you set up training days; now it shows, with no days checked for you
+  // the workout checkbox shows even before any training days are set, with no days checked for you
   if (!(typeof src.trainV === 'number' && src.trainV >= 2)){ if (!tr.on){ o.train.on = true; o.train.days = []; } o.trainV = 2; }
   // dated targets: a bad number takes today's, a bad date drops the entry, the newest TLOG_MAX dates are kept, the last one is today's targets
   const cur = tSnap(o), one = x => {
@@ -1442,9 +1460,10 @@ function afterCutoff(t){
 }
 
 // ===================================================================
-// totals and targets
+// data checks, totals and targets
 // ===================================================================
-// ===== checking restored and stored data. Odd values are fixed; good ones and unknown fields are kept as they were.
+// ---------- checking restored and stored data ----------
+// Odd values are fixed; good ones and unknown fields are kept as they were.
 // a number (or numeric string) from 0 up to the item's max in LIMITS, for 1×; anything else is 0
 const NUM_MAX = Object.fromEntries(Object.entries(LIMITS.item).map(([k, L]) => [k, L.max]));
 const ITEM_NUM = [...NUTR, 'ml', 'std'];
@@ -1536,7 +1555,7 @@ function normFood(f, k){
 function normFoods(obj){
   const out = {};
   if (isObj(obj)) for (const [k, f] of Object.entries(obj)){ const g = SAFE_KEY(k) && normFood(f, k); if (g) out[k] = g; }
-  // a food saved under the pre-2026-12-17 key (a–z, 0–9 only: "Café" → "caf", "おにぎり" → "") moves to its name's key now: same food,
+  // a food saved under an older key (a–z, 0–9 only: "Café" → "caf", "おにぎり" → "") moves to its name's key: same food,
   // nothing dropped; any other key, or a key already taken, stays as it is
   const oldKey = s => String(s || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
   for (const [k, g] of Object.entries(out)){
@@ -1738,7 +1757,7 @@ async function ask({ content, schema, effort = 'medium', signal }){
   let A;
   try { A = await sdk(); } catch (e){ throw { kind: 'offline' }; }
   const client = new A({ apiKey: S.apiKey, dangerouslyAllowBrowser: true, maxRetries: 1, timeout: 120000 });
-  // every read (typed, photo, label) uses Opus: on 2026-12-17 the small model missed half a pizza by up to 43%, and the user chose Opus
+  // every read (typed, photo, label) uses Opus: the small model missed calories on big or mixed meals by up to 43%
   const send = () => client.beta.messages.create({
     model: MODEL, betas: ['server-side-fallback-2026-07-01'], fallbacks: 'default',
     max_tokens: 16000, system: SYSTEM, output_config: { effort, format: { type: 'json_schema', schema } },
@@ -2462,6 +2481,7 @@ function setTab(tab){ S.tab = tab; S.confirmDrop = null; render(); window.scroll
 function todayView(){
   const date = S.date, isToday = date === todayKey(), st = S.settings, t = dayTotals(date), g = targetsFor(date);
   return `${banners()}
+    <h2 class="vh">${isToday ? 'Today' : esc(dateLabel(date))}</h2>
     <section class="daynav" aria-label="Day">
       <button type="button" class="navbtn" data-act="prevDay" id="prevDay" aria-label="Previous day">‹</button>
       <div class="d">${esc(dateLabel(date))}<small>${esc(longDate(date))}</small></div>
@@ -2529,9 +2549,9 @@ function actionsView(){
     ${S.settings.askPhoto ? '' : `<label class="captionbox" for="caption"><span class="vh">Caption for the next photo</span>` +
       `<input id="caption" data-cap="1" placeholder="Caption (optional): grilled, half portion…" value="${esc(S.caption)}" autocomplete="off" ` +
       `maxlength="200"></label>`}
-    <label class="primary big" for="cam" id="snap" role="button" tabindex="0" data-file="cam">${ICON.cam} Snap a meal</label>
+    <button type="button" class="primary big" id="snap" data-file="cam">${ICON.cam} Snap a meal</button>
     <div class="row3">
-      <label class="btn" for="labelcam" id="snapLabel" role="button" tabindex="0" data-file="labelcam">${ICON.label} Label</label>
+      <button type="button" class="btn" id="snapLabel" data-file="labelcam">${ICON.label} Label</button>
       <button type="button" class="btn" data-act="describe" id="describe">${ICON.pen} ${ready ? 'Describe' : 'Add food'}</button>
       <button type="button" class="btn" data-act="drinks" id="drinksBtn">${ICON.glass} Drink</button>
     </div>
@@ -2542,7 +2562,7 @@ function actionsView(){
       <button type="button" class="wbtn" data-act="waterOther" id="w-other">Other</button>
     </div>
     <button type="button" class="linkish" data-act="quickCal" id="quickCal">Quick add calories</button>
-    <label class="linkish" for="lib" id="libBtn" role="button" tabindex="0" data-file="lib">Use a photo you already took</label>
+    <button type="button" class="linkish" id="libBtn" data-file="lib">Use a photo you already took</button>
     <button type="button" class="linkish" data-act="sbPaste" id="sbPaste">Paste from Supper Board</button>
   </section>`;
 }
@@ -3182,8 +3202,8 @@ function backupPanel(){
     ${S.persisted == null ? '' : `<p class="note" id="keepNote">${S.persisted ? '<b>Stored to keep.</b> The phone won’t clear your log to free up space.' :
       '<b>The phone may clear your log if space runs low.</b> Save a backup now and then.'}</p>`}
     <div class="row2"><button type="button" class="btn" data-act="backup" id="backupFile"${S.days.size ? '' :
-      ' disabled'}>Save backup file</button><label class="btn" for="restorefile" id="restoreBtn" role="button" tabindex="0" ` +
-      `data-file="restorefile">Restore from file</label></div>
+      ' disabled'}>Save backup file</button><button type="button" class="btn" id="restoreBtn" ` +
+      `data-file="restorefile">Restore from file</button></div>
     <h3>Move to the Home Screen app or another phone</h3>
     <label class="check" for="incKey"><input type="checkbox" id="incKey" data-inc="1"${S.incKey ? ' checked' : ''}> Include my API key</label>
     <p class="note" id="incKeyWarn">If you include it, your key goes onto the clipboard or into the file in plain text. Only paste or keep it somewhere private.</p>
@@ -3197,7 +3217,7 @@ function backupPanel(){
   </section>`;
 }
 // asks the browser on every start to keep the log when space runs low, until it says it will (most browsers answer without a prompt).
-// S.persisted: true kept, false may be cleared, null unknown. Old saved state's meta.persistAsked is left as it was and no longer read.
+// S.persisted: true kept, false may be cleared, null unknown. An old meta.persistAsked is left as it was and not read.
 async function keepStorage(){
   const st = navigator.storage;
   if (!st || !(st.persisted || st.persist)) return;
@@ -3300,7 +3320,7 @@ function renderSheet(first){
   if (!first) panelEl.scrollTop = top;
   if (fid){ const el = document.getElementById(fid); if (el){ el.focus({ preventScroll: true }); if (sel && el.setSelectionRange) try { el.setSelectionRange(sel[0], sel[1]); } catch (e){} } }
   else if (first){
-    const f = panelEl.querySelector('[data-autofocus]') || panelEl.querySelector('button, input, textarea, label[tabindex]');
+    const f = panelEl.querySelector('[data-autofocus]') || panelEl.querySelector('button, input, textarea');
     if (f) f.focus({ preventScroll: true });
     panelEl.scrollTop = 0;
   }
@@ -3696,7 +3716,7 @@ function drinksSheet(){
       `<b>${esc(d.name)}</b><span class="num">${esc(d.portion)} · ${d.kcal} cal${d.caffeine && S.settings.caffeine ? ` · ${d.caffeine} mg caffeine` :
       ''}${d.std ? ` · ${fmt1(d.std)} std` : ''}</span></button>`).join('')}</div>
     <p class="note">Something else, like a piña colada or a smoothie? Snap it or describe it for a closer estimate.</p>
-    <div class="row2"><label class="btn" for="cam" id="dk-snap" role="button" tabindex="0" data-file="cam">${ICON.cam} Snap it</label>` +
+    <div class="row2"><button type="button" class="btn" id="dk-snap" data-file="cam">${ICON.cam} Snap it</button>` +
       `<button type="button" class="btn" data-act="describe" id="dk-desc">${ICON.pen} Describe it</button></div>`;
 }
 function waterSheet(R){
@@ -3720,13 +3740,13 @@ function coachSheet(R){
       'What are you about to eat?'}</span><input id="co-text" data-bind="text" value="${esc(R.text)}" placeholder="e.g. a slice of pepperoni ` +
       `pizza" autocomplete="off"></label>
       ${thumbs}
-      <div class="row2"><label class="btn" for="coachcam" id="co-snap" role="button" tabindex="0" ` +
-        `data-file="coachcam">${ICON.cam} ${R.photos.length ? 'Another photo' : 'Snap it'}</label><button type="button" class="primary" ` +
+      <div class="row2"><button type="button" class="btn" id="co-snap" ` +
+        `data-file="coachcam">${ICON.cam} ${R.photos.length ? 'Another photo' : 'Snap it'}</button><button type="button" class="primary" ` +
         `data-act="coachGo" id="coachGo"${R.busy ? ' disabled' : ''}>${R.busy ? 'Thinking…' : 'Check'}</button></div>`;
   } else if (R.mode === 'menu'){
-    body = `${thumbs}<div class="row2"><label class="btn" for="coachcam" id="co-snap" role="button" tabindex="0" ` +
-      `data-file="coachcam">${ICON.cam} ${R.photos.length ? 'Another page' : 'Snap the menu'}</label><label class="btn" for="coachlib" id="co-lib" ` +
-      `role="button" tabindex="0" data-file="coachlib">Choose photos</label></div>
+    body = `${thumbs}<div class="row2"><button type="button" class="btn" id="co-snap" ` +
+      `data-file="coachcam">${ICON.cam} ${R.photos.length ? 'Another page' : 'Snap the menu'}</button><button type="button" class="btn" id="co-lib" ` +
+      `data-file="coachlib">Choose photos</button></div>
       <label class="fld" for="co-text"><span>Anything to avoid, or a craving? (optional)</span><input id="co-text" data-bind="text" ` +
         `value="${esc(R.text)}" placeholder="e.g. no shellfish, feeling like pasta" autocomplete="off"></label>
       <button type="button" class="primary" data-act="coachGo" id="coachGo"${R.busy || !R.photos.length ? ' disabled' : ''}>${R.busy ? 'Reading the menu…' : 'Pick for me'}</button>`;
@@ -4635,7 +4655,7 @@ function sbManual(){
 function sbSaved(id, source){
   lastSave.then(ok => { if (ok && [...S.days.values()].some(d => d.entries.some(e => e.sbId === id))){ sbMark(id); onSupperBoardSaved(id, source); } });
 }
-// ---- Supper Board inbox (optional, off until you sign in) ----
+// ---------- Supper Board inbox (optional, off until you sign in) ----------
 // Supper Board writes each Send to fuelInbox/{uid}/items/{id} (docs/fuel-log-handoff.md, "Firestore inbox"). Signed in with the
 // same family account, Fuel Log reads it on open and when it comes back to the foreground, and feeds it to queueSupperBoard.
 // An inbox doc is deleted only once its entry is stored on this phone, when it's discarded, or when it was already logged.
@@ -4903,6 +4923,8 @@ document.addEventListener('click', ev => {
   if (rollDay()) render(); // a tap just after midnight acts on the new day
   const tab = ev.target.closest('[data-tab]');
   if (tab){ setTab(tab.dataset.tab); return; }
+  const pick = ev.target.closest('[data-file]'); // photo and restore buttons open the hidden file input
+  if (pick){ document.getElementById(pick.dataset.file).click(); return; }
   const b = ev.target.closest('[data-act]');
   if (!b){ if (ev.target === sheetEl && S.sheet && S.sheet.kind !== 'reading') closeSheet(); return; }
   const act = b.dataset.act, R = S.sheet, i = b.dataset.i != null ? +b.dataset.i : -1, st = S.settings;
@@ -5548,7 +5570,6 @@ document.addEventListener('change', ev => {
 });
 document.addEventListener('keydown', ev => {
   const t = ev.target;
-  if ((ev.key === 'Enter' || ev.key === ' ') && t.dataset && t.dataset.file && t.tagName === 'LABEL'){ ev.preventDefault(); document.getElementById(t.dataset.file).click(); return; }
   if (t.id === 'mn-name' && t.getAttribute('role') === 'combobox' && ['ArrowDown', 'ArrowUp', 'Enter', 'Escape'].includes(ev.key)){
     const open = t.getAttribute('aria-expanded') === 'true', R = S.sheet;
     if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp'){ ev.preventDefault(); if (!open) taShow(t); taMove(t, ev.key === 'ArrowDown' ? 1 : -1); return; }
